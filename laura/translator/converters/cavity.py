@@ -660,7 +660,7 @@ class RFCavityTranslator(BaseElementTranslator):
                         value = value
                 if value is not None:
                     properties.update({key: value})
-        if self.get_cells() > 1 and properties.get("num_kicks") is None:
+        if self.get_cells() > 1 and not properties.get("num_kicks"):
             properties["num_kicks"] = 3 * self.get_cells()
         return self.name, obj, properties
 
@@ -691,9 +691,10 @@ class RFCavityTranslator(BaseElementTranslator):
         integrator_set: str, optional
                 BDSIM ``integratorSet`` option; unused here.
         rf_slices_per_wavelength: int, optional
-                Slices per RF wavelength, at least 5 mm long (BDSIM's cavity
-                geometry fails below that). BDSIM steps each slice at 2.5% of
-                its length, so tracking through cavities slows in proportion.
+                Slices per RF wavelength, at least 2.5 mm long; slices get a
+                1 mm wall, as BDSIM's cavity needs a length over twice it.
+                BDSIM steps each slice at 2.5% of its length, so tracking
+                through cavities slows in proportion.
 
         Returns
         -------
@@ -722,13 +723,15 @@ class RFCavityTranslator(BaseElementTranslator):
         if "gradient" not in keywords or frequency <= 0 or length <= 0:
             return obj(**keywords)
         wavelength = speed_of_light / frequency
-        n = max(1, round(length / max(wavelength / rf_slices_per_wavelength, 5e-3)))
+        n = max(1, round(length / max(wavelength / rf_slices_per_wavelength, 2.5e-3)))
         # beta = 1; a slow (gun) beam sees a smaller transit-time factor
         x = np.pi * length / n / wavelength
         keywords["gradient"] = float(keywords["gradient"]) * x / np.sin(x)
         keywords["l"] = length / n
         if n == 1:
             return obj(**keywords)
+        # a pillbox needs l > 2 * wall (BDSIM's default wall, 2.5 mm, fails 5 mm X-band slices)
+        keywords["beampipeThickness"] = 1e-3
         return [obj(**{**keywords, "name": f"{keywords['name']}_{i + 1}"}) for i in range(n)]
 
     def rf_focusing(
