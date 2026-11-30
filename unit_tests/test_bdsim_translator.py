@@ -17,6 +17,8 @@ silently:
 
 import math
 import os
+import shutil
+import subprocess
 import warnings
 
 import pytest
@@ -917,3 +919,41 @@ class TestCrystal:
             warnings.simplefilter("ignore")
             assert "drift" in translator.to_elegant().lower()
             assert "drift" in translator.to_madx().lower()
+
+
+@pytest.mark.skipif(shutil.which("bdsim") is None, reason="BDSIM is not installed")
+def test_a_long_cavity_gives_the_beam_its_full_voltage(tmp_path):
+    """BDSIM phases each rfcavity to its centre with a field uniform along it,
+    so a cavity many wavelengths long, written whole, gave the beam almost
+    nothing (0.5 of 80 MeV on CLARA's L02); written as synchronous slices it
+    gives the full voltage."""
+    pytest.importorskip("ROOT")
+    import pybdsim
+    from pybdsim.Beam import Beam
+
+    from laura.models.element import RFCavity
+
+    gradient, length, phase, p0c, mc2 = 2e7, 0.5, 20.0, 35e6, 0.51099895e6
+    cavity = RFCavity(
+        name="CAV", machine_area="S",
+        physical={"middle": {"z": length / 2}, "length": length},
+        cavity={"structure_type": "StandingWave", "frequency": 3e9, "phase": phase},
+        simulation={"field_amplitude": gradient * length},
+    )
+    after = Marker(name="AFTER", machine_area="S", physical={"middle": {"z": length + 0.01}})
+    lattice = SectionLattice(
+        name="line", order=["CAV", "AFTER"],
+        elements=ElementList(elements={"CAV": cavity, "AFTER": after}),
+    )
+    lattice.resolve_positions(lattice.elements.elements)
+    beam = Beam("e-", math.hypot(p0c, mc2) / 1e9, "reference")
+    machine = SectionLatticeTranslator.from_section(lattice).to_bdsim(beam=beam, charge_sign=-1)
+    assert len([n for n in machine.elements if n.startswith("CAV")]) == 50
+    machine.Write(str(tmp_path / "lat.gmad"))
+    subprocess.run(
+        ["bdsim", "--file=lat.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
+        cwd=tmp_path, check=True, capture_output=True,
+    )
+    hit = pybdsim.Data.SamplerData(pybdsim.Data.Load(str(tmp_path / "out.root")), "AFTER").data
+    gain = math.hypot(hit["p"][0] * 1e9, mc2) - math.hypot(p0c, mc2)
+    assert gain == pytest.approx(gradient * length * math.cos(math.radians(phase)), rel=1e-3)

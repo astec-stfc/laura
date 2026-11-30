@@ -4,6 +4,7 @@ from warnings import warn
 import numpy as np
 from pydantic import computed_field, model_validator
 
+from laura.models.constants import speed_of_light
 from laura.models.rf import RFCavityElement
 from laura.models.simulation import RFCavitySimulationElement
 from laura.translator.utils.fields import FieldMap
@@ -668,9 +669,17 @@ class RFCavityTranslator(BaseElementTranslator):
         section_aperture: Dict | None = None,
         charge_sign: int | float = 1,
         integrator_set: str = "bdsimmatrix",
+        rf_slices_per_wavelength: int = 10,
     ) -> object:
         """
         Generates a BDSIM object based on the element's properties and type.
+
+        BDSIM's ``rfcavity`` field is uniform along the element and phased to
+        its centre, so one cavity many wavelengths long averages its own
+        field away. The cavity is therefore written as equal-phase slices,
+        with the gradient raised by one slice's transit-time factor so that
+        the beam gains the full voltage. BDSIM's design rigidity leaves that
+        factor out, so it overshoots the gain slightly.
 
         Parameters
         ----------
@@ -681,11 +690,15 @@ class RFCavityTranslator(BaseElementTranslator):
                 Beam particle charge sign; unused here.
         integrator_set: str, optional
                 BDSIM ``integratorSet`` option; unused here.
+        rf_slices_per_wavelength: int, optional
+                Slices per RF wavelength, at least 5 mm long (BDSIM's cavity
+                geometry fails below that). BDSIM steps each slice at 2.5% of
+                its length, so tracking through cavities slows in proportion.
 
         Returns
         -------
-        object
-            BDSIM object
+        object | list
+            BDSIM object, or one per slice
         """
         from ..conversion_rules.codes import bdsim_conversion
 
@@ -703,7 +716,20 @@ class RFCavityTranslator(BaseElementTranslator):
                 )
             else:
                 keywords["gradient"] /= self.physical.length
-        return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
+        keywords = self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set)
+        frequency = float(keywords.get("frequency") or 0.0)
+        length = float(keywords.get("l") or 0.0)
+        if "gradient" not in keywords or frequency <= 0 or length <= 0:
+            return obj(**keywords)
+        wavelength = speed_of_light / frequency
+        n = max(1, round(length / max(wavelength / rf_slices_per_wavelength, 5e-3)))
+        # beta = 1; a slow (gun) beam sees a smaller transit-time factor
+        x = np.pi * length / n / wavelength
+        keywords["gradient"] = float(keywords["gradient"]) * x / np.sin(x)
+        keywords["l"] = length / n
+        if n == 1:
+            return obj(**keywords)
+        return [obj(**{**keywords, "name": f"{keywords['name']}_{i + 1}"}) for i in range(n)]
 
     def rf_focusing(
         self,
