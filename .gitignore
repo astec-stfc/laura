@@ -8,6 +8,9 @@ to_CATAP/
 RFTrack/
 .claude/
 examples/output/
+# written by examples/translators/*_example.py, run from the repo root or there
+/output/
+examples/translators/output/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

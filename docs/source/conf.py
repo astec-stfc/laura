@@ -264,7 +264,8 @@ intersphinx_mapping = {
 html_theme = "sphinx_rtd_theme"  # set HTML themse (read the docs theme)
 # html_logo = "icon.png"  # set logo for top-left corner of HTML pages (file not present)
 # html_favicon = "favicon.ico"  # set HTML favicon (file not present)
-html_static_path = []  # no custom static files currently
+html_static_path = ["_static"]
+html_css_files = ["custom.css"]  # sticky first column and header for wide tables
 
 # set mathjax equation rendering options
 mathjax3_config = {"chtml": {"displayAlign": "left", "displayIndent": "2em"}}
