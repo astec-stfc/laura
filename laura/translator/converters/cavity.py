@@ -863,8 +863,8 @@ class RFCavityTranslator(BaseElementTranslator):
         ELEGANT, expressed as a fraction of 360 degrees rather than degrees.
 
         A travelling-wave cavity (``cavity.structure_type == "TravellingWave"``)
-        is written as a MAD-X ``TWCAVITY`` rather than the standing-wave
-        ``RFCAVITY``.
+        is written as an ``RFCAVITY`` with its travelling-wave voltage: MAD-X's
+        ``TWCAVITY`` does not accelerate.
 
         Parameters
         ----------

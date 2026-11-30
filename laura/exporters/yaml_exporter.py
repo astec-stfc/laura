@@ -437,6 +437,56 @@ def _copy_controls_schema(
     shutil.copyfile(src_path, dest_path)
 
 
+def _uncollapsed_schema_root(machine, schema_root: Union[str, None]) -> Union[str, None]:
+    """Where an uncollapsed export finds schemas: ``schema_root``, else the
+    folder ``machine.element_list`` is (or is in)."""
+    if schema_root is not None:
+        return schema_root
+    element_list = getattr(machine, "element_list", None)
+    if not isinstance(element_list, str):
+        return None
+    return element_list if os.path.isdir(element_list) else os.path.dirname(element_list)
+
+
+def _export_controls_schema(
+    dump: dict,
+    ele: PhysicalElement,
+    schema_root: Union[str, None],
+    export_root: str,
+    directory: str,
+    copied: set,
+) -> None:
+    """Copy the schema an uncollapsed ``dump`` refers to into the exported
+    tree, at its place under `schema_root`, and point ``dump`` at the copy from
+    `directory`, the element file's own folder, where the loader resolves it.
+
+    The reference as loaded may be relative to the element's folder or, from a
+    summary file, to the lattice root; written as it was, it pointed nowhere.
+    """
+    controls = dump.get("controls")
+    if not isinstance(controls, dict) or not controls.get("schema"):
+        return
+    try:
+        src_path = os.path.abspath(
+            _find_schema(resolve_controls_schema_path, controls["schema"], schema_root, ele)
+        )
+    except FileNotFoundError as error:
+        warn(f"Cannot copy controls schema for {ele.name}: {error}")
+        return
+    relative = (
+        os.path.relpath(src_path, schema_root) if schema_root is not None else ""
+    )
+    if not relative or relative.startswith(os.pardir):  # not under the root
+        relative = os.path.join(ele.subdirectory, os.path.basename(src_path))
+    dest_path = os.path.join(export_root, relative)
+    if dest_path not in copied:
+        copied.add(dest_path)
+        if os.path.abspath(dest_path) != src_path:
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            shutil.copyfile(src_path, dest_path)
+    controls["schema"] = os.path.relpath(dest_path, directory).replace(os.sep, "/")
+
+
 def _copy_templates(
     dump: dict, namespace, destination_root: str, namespace_copy: dict
 ) -> None:
@@ -1041,9 +1091,9 @@ def export_machine(
         As `export_as_yaml`; defaults to `machine.element_list`
         when that is a directory path.
     copy_schemas:
-        When `collapse_schema` is set, also copy each schema
-        file referenced into the corresponding destination subdirectory
-        (once each), so the exported tree is loadable on its own.
+        Copy each controls schema file referenced into the exported tree
+        (once each), so it loads on its own. Without `collapse_schema` the
+        element files refer to the copy, relative to their own folder.
     collapse_inheritance:
         As `export_as_yaml`.
     template_root:
@@ -1085,6 +1135,7 @@ def export_machine(
     )
     aliases = _repeat_aliases(machine, position_mode)
     copied_schemas = set()
+    uncollapsed_root = _uncollapsed_schema_root(machine, schema_root)
     copied_templates = {name: None for name in _machine_view(machine)[1]}
 
     field_names = {}
@@ -1153,6 +1204,10 @@ def export_machine(
             )
             if name != elem.name:  # a collapsed repeat, written under the original name
                 dump["name"] = name
+            if copy_schemas and not collapse_schema:
+                _export_controls_schema(
+                    dump, elem, uncollapsed_root, path, directory, copied_schemas
+                )
             with open(filename, "w") as yaml_file:
                 yaml.dump(dump, yaml_file, Dumper=_ExportDumper)
             if collapse_schema and copy_schemas:
@@ -1243,6 +1298,8 @@ def export_elements(
             template_root=template_root,
             namespace=namespace,
         )
+        if copy_schemas and not collapse_schema:
+            _export_controls_schema(dump, elem, schema_root, path, directory, copied_schemas)
         with open(filename, "w") as yaml_file:
             yaml.dump(dump, yaml_file, Dumper=_ExportDumper)
         if collapse_schema and copy_schemas:
