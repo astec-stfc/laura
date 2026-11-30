@@ -1807,11 +1807,15 @@ class SectionLatticeTranslator(SectionLattice):
                         and element.simulation.change_p0
                     )
                     if edges:
-                        entrance, increase, exit, p0c = element.xsuite_edges(obj, p0c)
+                        entrance, ahead, after, retime, exit, p0c = element.xsuite_edges(
+                            obj, p0c, float(particle_ref.mass0)
+                        )
                         line.append(f"{name}_entrance", entrance)
-                        line.append(f"{name}_p0c", increase)
+                        line.append(f"{name}_p0c", ahead)
                     line.append(*args)
                     if edges:
+                        line.append(f"{name}_p0c_exit", after)
+                        line.append(f"{name}_zeta", retime)
                         line.append(f"{name}_exit", exit)
                 element_types[element.name] = element.hardware_type
         if p0c is None and any(

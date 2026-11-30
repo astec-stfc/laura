@@ -791,10 +791,16 @@ class RFCavityTranslator(BaseElementTranslator):
             )
         return target, body, exit, p1
 
-    def xsuite_edges(self, cavity: object, p0c: float) -> tuple:
+    def xsuite_edges(self, cavity: object, p0c: float, mass0: float) -> tuple:
         """
         Transverse focusing for an Xsuite cavity, which has none of its own; see
         :meth:`rf_focusing`.
+
+        The reference momentum is raised in two steps, either side of the
+        cavity, so that through it the beam's slip behind the reference,
+        averaged over the kicks, is zero; a ``ZetaShift`` then takes off what
+        is left at the exit. The steps only
+        rescale ``px``, so the transverse map is unchanged.
 
         Parameters
         ----------
@@ -802,11 +808,14 @@ class RFCavityTranslator(BaseElementTranslator):
             The cavity
         p0c: float
             Reference momentum ahead of the cavity [eV]
+        mass0: float
+            Rest energy of the reference particle [eV]
 
         Returns
         -------
         tuple
-            (entrance map, reference energy increase, exit lens, reference momentum after)
+            (entrance map, reference increase ahead, reference increase after,
+            zeta shift, exit lens, reference momentum after)
         """
         import xtrack as xt
 
@@ -814,7 +823,19 @@ class RFCavityTranslator(BaseElementTranslator):
         target, body, exit, p1 = self.rf_focusing(
             cavity.length, cavity.voltage, cos_phi, p0c
         )
-        gain = p1 - p0c
+        # the beam's 1/beta - 1 along the cavity, at a constant energy gain
+        # (m^2 / (p (E + p)), without the cancellation of subtracting them)
+        length = cavity.length
+        s = (np.arange(400) + 0.5) / 400 * length
+        energy = np.hypot(p0c, mass0) + (np.hypot(p1, mass0) - np.hypot(p0c, mass0)) * s / length
+        p = np.sqrt(np.maximum(energy**2 - mass0**2, 0.0))
+        slower = mass0**2 / (p * (energy + p))
+        # a reference this much slower than light keeps the slip, weighted by
+        # how many kicks it passes, zero on average: (L - s) weights 1/beta
+        r = np.sum((length - s) * slower) / np.sum(length - s)
+        mean = mass0 / np.sqrt(r * (r + 2)) if r > 0 else p0c
+        # the slip left at the exit, put back so the next element starts on time
+        slip = np.sum(r - slower) / (1 + r) * length / len(s)
 
         def taylor_map(m: np.ndarray) -> object:
             m1 = np.eye(6)
@@ -823,7 +844,9 @@ class RFCavityTranslator(BaseElementTranslator):
 
         return (
             taylor_map(np.linalg.inv(exit @ body) @ target),
-            xt.ReferenceEnergyIncrease(Delta_p0c=gain),
+            xt.ReferenceEnergyIncrease(Delta_p0c=mean - p0c),
+            xt.ReferenceEnergyIncrease(Delta_p0c=p1 - mean),
+            xt.ZetaShift(dzeta=slip),  # zeta -= dzeta
             taylor_map(exit),
             p1,
         )
