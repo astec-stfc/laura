@@ -176,3 +176,10 @@ def test_normalised_codes_warn_without_the_rigidity():
     with pytest.warns(UserWarning, match="rigidity"):
         text = translator(solenoid()).to_madx()
     assert "ks" not in text
+
+
+def test_bdsim_without_the_rigidity_writes_an_unpowered_solenoid():
+    pytest.importorskip("pybdsim")
+    with pytest.warns(UserWarning, match="rigidity"):
+        machine = section(solenoid()).to_bdsim()
+    assert machine.elements["S1"]["ks"] == 0.0
