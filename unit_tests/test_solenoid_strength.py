@@ -176,3 +176,66 @@ def test_normalised_codes_warn_without_the_rigidity():
     with pytest.warns(UserWarning, match="rigidity"):
         text = translator(solenoid()).to_madx()
     assert "ks" not in text
+
+
+def test_bdsim_without_the_rigidity_writes_an_unpowered_solenoid():
+    pytest.importorskip("pybdsim")
+    with pytest.warns(UserWarning, match="rigidity"):
+        machine = section(solenoid()).to_bdsim()
+    assert machine.elements["S1"]["ks"] == 0.0
+
+
+def test_bdsim_normalises_a_solenoid_past_a_cavity_to_the_raised_rigidity():
+    """BDSIM multiplies ``ks`` by its design rigidity, raised through each
+    cavity by gradient * l * cos(phase); checked against BDSIM 1.7.7 tracking."""
+    pytest.importorskip("pybdsim")
+    from laura.models.element import RFCavity
+
+    cavity = RFCavity(
+        name="CAV", machine_area="S",
+        physical={"middle": {"z": 0.5}, "length": 1.0},
+        cavity={"structure_type": "StandingWave", "frequency": 3e9, "phase": 0.0},
+        simulation={"field_amplitude": 1e9},
+    )
+    downstream = Solenoid(
+        name="S2", machine_area="S",
+        physical={"middle": {"z": 1.1 + L / 2}, "length": L},
+        magnetic={"length": L, "fields": {"S0L": B * L}},
+    )
+    machine = section(cavity, downstream).to_bdsim(Brho=BRHO)
+    # the gain BDSIM's design particle takes from the slices as written
+    gain = sum(
+        e["gradient"] * e["l"] for n, e in machine.elements.items() if n.startswith("CAV")
+    )
+    assert gain == pytest.approx(1e9, rel=0.02)  # overshoots by the slices' transit time
+    mc2 = 0.51099895e6
+    kinetic = np.hypot(P0C, mc2) - mc2 + gain
+    raised = -np.sqrt(kinetic * (kinetic + 2 * mc2)) / C
+    assert machine.elements["S2"]["ks"] == pytest.approx(B / raised, rel=1e-9)
+
+
+def test_xsuite_normalises_a_solenoid_past_a_cavity_to_the_raised_momentum():
+    """Xsuite reads ``ks`` against the p0c a cavity's edges raised it to."""
+    xt = pytest.importorskip("xtrack")
+    from laura.models.element import RFCavity
+
+    cavity = RFCavity(
+        name="CAV", machine_area="S",
+        physical={"middle": {"z": 0.5}, "length": 1.0},
+        cavity={"structure_type": "StandingWave", "frequency": 3e9, "phase": 0.0},
+        simulation={"field_amplitude": 1e9},
+    )
+    downstream = Solenoid(
+        name="S2", machine_area="S",
+        physical={"middle": {"z": 1.1 + L / 2}, "length": L},
+        magnetic={"length": L, "fields": {"S0L": B * L}},
+    )
+    ref = xt.Particles(mass0=xt.ELECTRON_MASS_EV, q0=-1, p0c=P0C)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        line = section(cavity, downstream).to_xsuite(1, particle_ref=ref, save=False)
+    p0c = P0C + sum(
+        e.Delta_p0c for e in line.elements if isinstance(e, xt.ReferenceEnergyIncrease)
+    )
+    assert p0c > 1.5 * P0C
+    assert line["S2"].ks == pytest.approx(B / (-p0c / C), rel=1e-9)
