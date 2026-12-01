@@ -257,6 +257,21 @@ class TestFunctionalParameters:
             "TEST_SEC_components.gmad"
         ), "variables must be declared before the components that reference them"
 
+    def test_use_precedes_the_samplers(self, tmp_path):
+        """pybdsim 3.9 writes ``use`` after the samplers, which BDSIM rejects."""
+        marker = Marker(name="M1", machine_area="T", physical={"middle": {"z": 0.5}})
+        section = SectionLattice(
+            name="SEC", order=["M1"], elements=ElementList(elements={"M1": marker})
+        )
+        translator = SectionLatticeTranslator.from_section(section)
+        translator.directory = str(tmp_path)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            translator.to_bdsim(save=True)
+        main = (tmp_path / "SEC.gmad").read_text()
+        assert "sample," in main
+        assert "use," not in main or main.index("use,") < main.index("sample,")
+
 
 def _section_with_definitions():
     quad = _quadrupole(k1l="kquad")
@@ -947,11 +962,12 @@ def test_a_long_cavity_gives_the_beam_its_full_voltage(tmp_path):
     )
     lattice.resolve_positions(lattice.elements.elements)
     beam = Beam("e-", math.hypot(p0c, mc2) / 1e9, "reference")
-    machine = SectionLatticeTranslator.from_section(lattice).to_bdsim(beam=beam, charge_sign=-1)
+    translator = SectionLatticeTranslator.from_section(lattice)
+    translator.directory = str(tmp_path)
+    machine = translator.to_bdsim(beam=beam, charge_sign=-1, save=True)
     assert len([n for n in machine.elements if n.startswith("CAV")]) == 50
-    machine.Write(str(tmp_path / "lat.gmad"))
     subprocess.run(
-        ["bdsim", "--file=lat.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
+        ["bdsim", "--file=line.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
         cwd=tmp_path, check=True, capture_output=True,
     )
     hit = pybdsim.Data.SamplerData(pybdsim.Data.Load(str(tmp_path / "out.root")), "AFTER").data

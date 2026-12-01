@@ -62,6 +62,13 @@ from laura.schema.postprocess_docs import generate as _generate_schema_docs  # n
 
 _generate_schema_docs(Path(__file__).parent / "schema")
 
+# pip does not install examples/, so each docs version offers its own as a zip (committed files only)
+subprocess.run(
+    ["git", "archive", "--format=zip", "--prefix=laura-examples/",
+     "-o", str(Path(__file__).parent / "laura-examples.zip"), "HEAD", "examples"],
+    cwd=_PROJECT_ROOT, check=True,
+)
+
 
 def get_git_revision_hash(short: bool = True) -> str:
     """Returns the hash representing the current git revision

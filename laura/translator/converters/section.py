@@ -2164,6 +2164,20 @@ class SectionLatticeTranslator(SectionLattice):
             if definitions:
                 with open(f"{self.directory}/{variables_file}", "w") as vfile:
                     vfile.write(definitions)
-            machine.Write(f"{self.directory}/{sanitized_name}.gmad")
+            main_file = f"{self.directory}/{sanitized_name}.gmad"
+            machine.Write(main_file)
+            # pybdsim 3.9 writes `use` last, after the samplers; BDSIM needs it before them
+            with open(main_file) as f:
+                lines = f.readlines()
+            use = [line for line in lines if line.startswith("use,")]
+            if use:
+                lines.remove(use[0])
+                sequence = next(
+                    i for i, line in enumerate(lines) if line.startswith("include")
+                    and line.rstrip().endswith("_sequence.gmad;")
+                )
+                lines.insert(sequence + 1, use[0])
+                with open(main_file, "w") as f:
+                    f.writelines(lines)
 
         return machine

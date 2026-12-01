@@ -8,8 +8,9 @@ Most examples export the same stretch of the public JFEL lattice (S02 to the end
 quadrupoles, four correctors and a 4 m cavity taking the beam from 35 to about 118 MeV/c) and,
 where the code runs from Python, track a beam through it. Genesis uses JFEL's undulators,
 CSRTrack its bunch compressor, and Wake-T and FBPIC the plasma stages of laura-lattices'
-PLASMA collection. They are in ``examples/translators/`` and are run in the test suite, so they
-work with the current :mod:`LAURA`. They need laura-lattices:
+PLASMA collection. They are in ``examples/translators/`` of
+:download:`laura-examples.zip <../laura-examples.zip>` (``pip`` does not install them), and are
+run in the test suite, so they work with this version of :mod:`LAURA`. They need laura-lattices:
 
 .. code-block:: bash
 

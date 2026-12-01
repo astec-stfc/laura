@@ -9,7 +9,8 @@ taking the beam from 35 to 118 MeV. Each code starts from the same Twiss paramet
 (β = 10 m, α = 0 in both planes) and reports the β functions and the reference energy at the
 end. MAD-X is left out because its ``TWISS`` does not accelerate.
 
-The script is ``examples/jfel_five_codes.py``. It skips Bmad and ELEGANT when they are not
+The script is ``examples/jfel_five_codes.py`` in :download:`laura-examples.zip
+<../laura-examples.zip>`. It skips Bmad and ELEGANT when they are not
 installed, and runs in the test suite.
 
 .. literalinclude:: ../../../examples/jfel_five_codes.py

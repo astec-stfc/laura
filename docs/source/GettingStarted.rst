@@ -12,7 +12,9 @@ It uses JFEL, a public example machine from
    pip install laura-accelerator
    pip install "laura-lattices @ git+https://github.com/astec-stfc/laura-lattices@v0.1.4"
 
-The whole script is ``examples/getting_started.py``, and runs in the test suite.
+The whole script is ``examples/getting_started.py``, and runs in the test suite. ``pip`` does not
+install the examples; download them, for this version of :mod:`LAURA`, as
+:download:`laura-examples.zip <laura-examples.zip>`.
 
 Load a machine
 --------------
