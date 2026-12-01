@@ -1038,7 +1038,7 @@ class SectionLatticeTranslator(SectionLattice):
         Parameters
         ----------
         energy: float
-            Beam energy at the start of the section [MeV]
+            Reference momentum pc at the start of the section [MeV]
         breakstr: str
             String for separating sections in the lattice file.
 

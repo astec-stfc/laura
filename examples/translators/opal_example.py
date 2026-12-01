@@ -8,7 +8,6 @@ track and run. SIMBA sets these from the beam; here they are set by hand.
 
 from pathlib import Path
 
-import numpy as np
 from laura_lattices import JFEL
 
 from laura import LAURA
@@ -22,7 +21,7 @@ from laura.translator.converters.codes.opal import (
 )
 from laura.translator.converters.section import SectionLatticeTranslator
 
-P0, ELECTRON_MASS = 35e6, 0.51099895e6  # [eV/c], [eV]
+P0 = 35e6  # reference momentum [eV/c]
 N = 1000  # macroparticles
 output = Path("output") / "opal"
 output.mkdir(parents=True, exist_ok=True)
@@ -41,7 +40,6 @@ translator.opal_headers = {
     "track": OpalTrack(DT=1e-12, MAXSTEPS=100000, LINE="S02_L02", ZSTOP=0.0),  # ZSTOP is set on export
     "run": OpalRun(),
 }
-kinetic = (np.hypot(P0, ELECTRON_MASS) - ELECTRON_MASS) / 1e6  # [MeV], for dipole fields
-text = translator.to_opal(energy=kinetic)
+text = translator.to_opal(energy=P0 / 1e6)  # momentum pc [MeV], which sets the magnets' fields
 (output / "S02_L02.in").write_text(text)
 print(f"wrote {output / 'S02_L02.in'} ({len(text.splitlines())} lines)")

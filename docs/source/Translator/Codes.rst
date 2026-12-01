@@ -290,8 +290,8 @@ GDF. GPT translation is less thoroughly tested than the others.
 OPAL
 ----
 
-``to_opal(energy=0, breakstr="")`` returns the OPAL input file, with ``energy`` the kinetic
-energy at the start [MeV]. OPAL's file holds its run settings as well as the lattice, so set
+``to_opal(energy=0, breakstr="")`` returns the OPAL input file, with ``energy`` the reference
+momentum pc at the start [MeV]; it turns ``k1`` into OPAL's gradients. OPAL's file holds its run settings as well as the lattice, so set
 ``opal_headers`` first, with all six of ``option``, ``distribution``, ``fieldsolver``, ``beam``,
 ``track`` and ``run`` (a ``KeyError`` names any missing). Unlike the other text codes, elements are
 placed at their absolute positions and OPAL fills the gaps itself. A solenoid needs a field map.

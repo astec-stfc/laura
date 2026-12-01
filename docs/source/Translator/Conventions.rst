@@ -52,8 +52,8 @@ take it as an argument to the section exporter, or from the beam you track:
      - ``Brho`` [T·m] at the start
      - Magnet fields; raised after each cavity by an estimate of its gain.
    * - OPAL
-     - ``energy`` [MeV] at the start
-     - Dipole fields.
+     - ``energy``, the momentum pc [MeV] at the start
+     - Magnet fields.
    * - RF-Track
      - ``P_Q`` [MV/c]
      - Dipoles only. Left unset, each dipole takes the bunch's momentum when RF-Track
@@ -77,7 +77,8 @@ MAD-X does) or take the charge into account themselves. Two exceptions:
   normalised strength has to be negated, or the beam is focused in the wrong plane, silently.
   ``to_bdsim(charge_sign=-1)`` does this. It flips ``k1`` to ``k6``, their skew forms, ``ks``,
   ``knl``/``ksl`` and corrector kicks, but not bending angles, which are geometric.
-* **GPT** takes ``charge_sign`` too, defaulting to ``-1``.
+* **GPT** takes ``charge_sign`` too, defaulting to ``-1``, and multiplies ``Brho`` by it, so give
+  GPT the unsigned rigidity: a signed one for electrons flips every magnet, silently.
 
 A solenoid's normalised strength ``ks = B / Brho`` changes sign with the charge, which is why
 ``Brho`` is signed.

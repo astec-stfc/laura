@@ -253,8 +253,12 @@ class RFCavityTranslator(BaseElementTranslator):
         SlipstreamElement
         """
         self.start_write()
-        field_map_hdf5_path = getattr(self.simulation.field_definition, "filename", None)
-        wakefield_hdf5_path = getattr(self.simulation.wakefield_definition, "filename", None)
+        field_map_hdf5_path = getattr(
+            self.simulation.field_definition, "filename", None
+        )
+        wakefield_hdf5_path = getattr(
+            self.simulation.wakefield_definition, "filename", None
+        )
         # get_field_reference_position()[2] + self.dz, not physical.start.z --
         # the exact computation _write_astra_cavity uses for ASTRA's own
         # C_pos, see SolenoidTranslator.to_slipstream()'s identical fix.
@@ -292,7 +296,8 @@ class RFCavityTranslator(BaseElementTranslator):
             end1_focus=bool(self.simulation.end1_focus),
             end2_focus=bool(self.simulation.end2_focus),
             body_focus_model=(
-                "TW1" if self.cavity.structure_type == "TravellingWave"
+                "TW1"
+                if self.cavity.structure_type == "TravellingWave"
                 else self.simulation.body_focus_model
             ),
         )
@@ -319,7 +324,7 @@ class RFCavityTranslator(BaseElementTranslator):
             sim.t_column = sim.t_column or "t"
             for col in ("Wx", "Wy", "Wz"):
                 if getattr(
-                        getattr(wake, col, None), "value", None
+                    getattr(wake, col, None), "value", None
                 ) is not None and not getattr(sim, f"{col.lower()}_column"):
                     setattr(sim, f"{col.lower()}_column", col)
             self.set_wakefield_column_names(wakefield_file_name)
@@ -706,7 +711,7 @@ class RFCavityTranslator(BaseElementTranslator):
         obj = bdsim_conversion.bdsim_conversion_rules[self.hardware_type]
         keywords = self._bdsim_keywords(obj, section_aperture)
         if "phase" in keywords:
-            keywords["phase"] = self.cavity.phase * np.pi / 180
+            keywords["phase"] = -self.cavity.phase * np.pi / 180
         if "gradient" in keywords:
             if self.structure_type == "TravellingWave":
                 keywords["gradient"] *= abs(
@@ -732,7 +737,9 @@ class RFCavityTranslator(BaseElementTranslator):
             return obj(**keywords)
         # a pillbox needs l > 2 * wall (BDSIM's default wall, 2.5 mm, fails 5 mm X-band slices)
         keywords["beampipeThickness"] = 1e-3
-        return [obj(**{**keywords, "name": f"{keywords['name']}_{i + 1}"}) for i in range(n)]
+        return [
+            obj(**{**keywords, "name": f"{keywords['name']}_{i + 1}"}) for i in range(n)
+        ]
 
     def rf_focusing(
         self,
@@ -827,7 +834,10 @@ class RFCavityTranslator(BaseElementTranslator):
         # (m^2 / (p (E + p)), without the cancellation of subtracting them)
         length = cavity.length
         s = (np.arange(400) + 0.5) / 400 * length
-        energy = np.hypot(p0c, mass0) + (np.hypot(p1, mass0) - np.hypot(p0c, mass0)) * s / length
+        energy = (
+            np.hypot(p0c, mass0)
+            + (np.hypot(p1, mass0) - np.hypot(p0c, mass0)) * s / length
+        )
         p = np.sqrt(np.maximum(energy**2 - mass0**2, 0.0))
         slower = mass0**2 / (p * (energy + p))
         # a reference this much slower than light keeps the slip, weighted by

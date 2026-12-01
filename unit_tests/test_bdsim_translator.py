@@ -973,3 +973,15 @@ def test_a_long_cavity_gives_the_beam_its_full_voltage(tmp_path):
     hit = pybdsim.Data.SamplerData(pybdsim.Data.Load(str(tmp_path / "out.root")), "AFTER").data
     gain = math.hypot(hit["p"][0] * 1e9, mc2) - math.hypot(p0c, mc2)
     assert gain == pytest.approx(gradient * length * math.cos(math.radians(phase)), rel=1e-3)
+
+    # a later particle sits nearer crest for a positive LAURA phase, as in ASTRA (Phi = -phase)
+    late = 10e-12
+    beam.SetT0(late)
+    translator.to_bdsim(beam=beam, charge_sign=-1, save=True)
+    subprocess.run(
+        ["bdsim", "--file=line.gmad", "--batch", "--outfile=late", "--ngenerate=1"],
+        cwd=tmp_path, check=True, capture_output=True,
+    )
+    hit = pybdsim.Data.SamplerData(pybdsim.Data.Load(str(tmp_path / "late.root")), "AFTER").data
+    gain = math.hypot(hit["p"][0] * 1e9, mc2) - math.hypot(p0c, mc2)
+    assert gain == pytest.approx(gradient * length * math.cos(math.radians(phase - 360 * 3e9 * late)), rel=1e-3)

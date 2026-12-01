@@ -17,17 +17,22 @@ output = Path("output") / "gpt"
 output.mkdir(parents=True, exist_ok=True)
 
 machine = LAURA(lattice=JFEL)
-section = machine.define_section("JFEL-S02-SIM-APER-01", "JFEL-S03-SIM-APER-01", name="S02_L02")
+section = machine.define_section(
+    "JFEL-S02-SIM-APER-01", "JFEL-S03-SIM-APER-01", name="S02_L02"
+)
 translator = SectionLatticeTranslator.from_section(section)
 translator.directory = str(output)  # field maps (GDF) are written here
 
 start = section.elements.elements[section.order[0]].physical.start.z
 end = section.elements.elements[section.order[-1]].physical.end.z
 text = translator.to_gpt(
-    startz=start, endz=end,
-    Brho=-P0 / C,  # rigidity at the start; raised after each cavity by an estimate of its gain
+    startz=start,
+    endz=end,
+    Brho=P0 / C,
     charge_sign=-1,
 )
 (output / "S02_L02.in").write_text(text)
-print(f"wrote {output / 'S02_L02.in'} ({len(text.splitlines())} lines) and "
-      f"{sorted(p.name for p in output.iterdir() if p.suffix != '.in')}")
+print(
+    f"wrote {output / 'S02_L02.in'} ({len(text.splitlines())} lines) and "
+    f"{sorted(p.name for p in output.iterdir() if p.suffix != '.in')}"
+)
