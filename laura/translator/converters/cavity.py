@@ -420,7 +420,9 @@ class RFCavityTranslator(BaseElementTranslator):
                 if key == "wakefile":
                     value = value
 
-                if key == "body_focus_model" and not self.length:
+                if key == "body_focus_model" and (
+                    not self.length or self.field_amplitude == 0
+                ):
                     continue
                 if (
                     key == "body_focus_model"
