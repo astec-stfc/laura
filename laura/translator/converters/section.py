@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 from ...models.base_models import IgnoreExtra
 from ...models.constants import electron_mass, elementary_charge, speed_of_light
 from ...models.element_list import SectionLattice
+from ...models.exceptions import LatticeError
 from ...models.rf import WakefieldElement
 from ...models.simulation import (
     DiagnosticSimulationElement,
@@ -295,6 +296,19 @@ class SectionLatticeTranslator(SectionLattice):
             simulation=DiagnosticSimulationElement(output_filename=output_filename),
             physical=physical,
         )
+
+    @staticmethod
+    def _check_overlaps(elements: Dict[str, Any], code: str, fatal: bool = False) -> None:
+        """Warn for each negative drift in ``elements`` (from :meth:`create_drifts`) that ``code``
+        is given, or raise if ``fatal``, for a code that cannot track one."""
+        names = list(elements)
+        for i, name in enumerate(names):
+            length = elements[name].physical.length
+            if length < 0:
+                overlap = f"{names[i - 1]} and {names[i + 1]} overlap by {-length:.6g} m"
+                if fatal:
+                    raise LatticeError(f"{code} cannot track the negative drift {name}: {overlap}")
+                warn(f"{overlap}, so {code} is given the negative drift {name}")
 
     def _check_elements_supported(self, code):
         hw_types = set([e.hardware_type for e in list(self.elements.elements.values())])
@@ -883,6 +897,7 @@ class SectionLatticeTranslator(SectionLattice):
         section_with_drifts = self.create_drifts(
             csr_enable=False, lsc_enable=False,
         )
+        self._check_overlaps(section_with_drifts, "Slipstream")
         elem_dict = translate_elements(
             section_with_drifts.values(),
             master_lattice=self.master_lattice,
@@ -1199,6 +1214,7 @@ class SectionLatticeTranslator(SectionLattice):
             lsc_enable=self.lsc_enable,
             lsc_bins=self.lsc_bins,
         )
+        self._check_overlaps(section_with_drifts, "ELEGANT")
         elem_dict = self._translate(section_with_drifts.values())
         self._apply_wakefield_enable(elem_dict)
         self._apply_tw_focusing(elem_dict)
@@ -1252,7 +1268,9 @@ class SectionLatticeTranslator(SectionLattice):
             A Genesis-compatible lattice file (v4).
         """
         self._check_elements_supported("genesis")
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "Genesis")
+        elem_dict = self._translate(drifted.values())
         string = ""
         starts = []
         ends = []
@@ -1358,7 +1376,9 @@ class SectionLatticeTranslator(SectionLattice):
 
         self._check_elements_supported("ocelot")
 
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "Ocelot")
+        elem_dict = self._translate(drifted.values())
         helical = any(
             getattr(getattr(d, "magnetic", None), "helical", False)
             for d in elem_dict.values()
@@ -1456,7 +1476,9 @@ class SectionLatticeTranslator(SectionLattice):
         from ..conversion_rules.codes.rftrack_conversion import get_rftrack
 
         rft = get_rftrack()
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "RF-Track")
+        elem_dict = self._translate(drifted.values())
         lattice = rft.Lattice()
         for d in elem_dict.values():
             elem = d.to_rftrack(P_Q=P_Q)
@@ -1648,7 +1670,9 @@ class SectionLatticeTranslator(SectionLattice):
         self._check_elements_supported("cheetah")
         self._warn_dropped_wakes("Cheetah")
 
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "Cheetah")
+        elem_dict = self._translate(drifted.values())
         self._apply_tw_focusing(elem_dict)
         segment = []
         segments = False
@@ -1717,7 +1741,9 @@ class SectionLatticeTranslator(SectionLattice):
         if not self.resolve_functional:
             for name, value in definitions.items():
                 env[name] = value
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "Xsuite")
+        elem_dict = self._translate(drifted.values())
         self._apply_tw_focusing(elem_dict)
 
         def _is_symbolic(val: Any) -> bool:
@@ -1871,8 +1897,10 @@ class SectionLatticeTranslator(SectionLattice):
         self._check_elements_supported("impactx")
         energy = self.reference_energy if energy is None else energy
         charge = abs(reference(None, particle)["charge"])
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "ImpactX")
         elements = []
-        for d in self._translate(self.create_drifts().values()).values():
+        for d in self._translate(drifted.values()).values():
             if not d.subelement:
                 elements += d.to_impactx(
                     model=model, energy=energy, particle=particle, field_maps=field_maps
@@ -1956,7 +1984,9 @@ class SectionLatticeTranslator(SectionLattice):
         """
         self._warn_dropped_wakes("MAD-X")
         self._check_elements_supported("madx")
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "MAD-X", fatal=True)
+        elem_dict = self._translate(drifted.values())
         svals = self.get_s_values(as_dict=True, at_entrance=True)
         exit_svals = self.get_s_values(as_dict=True, at_entrance=False)
         length = max(exit_svals.values()) if exit_svals else 0.0
@@ -2022,7 +2052,9 @@ class SectionLatticeTranslator(SectionLattice):
 
         self._check_elements_supported("wake_t")
 
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "Wake-T", fatal=True)
+        elem_dict = self._translate(drifted.values())
         beamline = []
         for element in elem_dict.values():
             if not element.subelement:
@@ -2105,7 +2137,9 @@ class SectionLatticeTranslator(SectionLattice):
         from ..utils.functions import bdsim_functional_definitions
 
         self._check_elements_supported("bdsim")
-        elem_dict = self._translate(self.create_drifts().values())
+        drifted = self.create_drifts()
+        self._check_overlaps(drifted, "BDSIM", fatal=True)
+        elem_dict = self._translate(drifted.values())
         elements = []
         if any(
             q is not None
