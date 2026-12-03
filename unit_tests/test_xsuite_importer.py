@@ -32,7 +32,7 @@ def _xsuite_round_trip(section, tmp_path):
     translator = SectionLatticeTranslator.from_section(section)
     translator.directory = str(tmp_path)
     translator.to_xsuite(beam_length=1, save=True)
-    return XsuiteLatticeImporter(source_file=str(tmp_path / f"{section.name}.json"))
+    return XsuiteLatticeImporter(source_file=str(tmp_path / f"{section.name}.xsuite.json"))
 
 
 def test_xsuite_importer_uses_common_s_lifecycle():
