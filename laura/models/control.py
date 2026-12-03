@@ -61,6 +61,15 @@ def eval_expr(expr, context):
     return OPS[expr["op"]](*args)
 
 
+def expression_symbols(expr):
+    """The symbols (variable names and dotted paths) an expression reads."""
+    if isinstance(expr, str):
+        yield expr
+    elif isinstance(expr, dict):
+        for a in expr["args"]:
+            yield from expression_symbols(a)
+
+
 _DOTTED_PATH = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 
 
@@ -406,6 +415,16 @@ class ControlVariable(_ControlVariableBase):
         if self.target is None or self.expression is None:
             return
 
+        unset = [
+            s
+            for s in expression_symbols(self.expression)
+            if resolve_path(context, s) is None
+        ]
+        if unset:
+            warn(
+                f"{self.identifier}: {', '.join(unset)} not set; {self.target} unchanged"
+            )
+            return
         value = eval_expr(self.expression, context)
         set_attr_by_path(element, self.target, value)
 
@@ -507,13 +526,15 @@ class ControlsInformation(_ControlsInformationBase):
         ctx.update(extra)
         return ctx
 
-    def apply(self, element, **context):
-        """Set each variable's `target` from its `expression`. ``context`` adds
-        symbols the element doesn't hold."""
+    def apply(self, element, *names, **context):
+        """Set each variable's `target` from its `expression`, or only those of
+        the variables in ``names``. ``context`` adds symbols the element doesn't
+        hold. A variable whose expression uses an unset value is skipped with a
+        warning."""
         ctx = self.build_context(element, **context)
-
-        for cv in element.controls.variables.values():
-            cv.apply(element, ctx)
+        variables = element.controls.variables
+        for name in names or variables:
+            variables[name].apply(element, ctx)
 
 
 class ScreenControlsInformation(ControlsInformation):

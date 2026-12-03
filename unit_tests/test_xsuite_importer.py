@@ -654,6 +654,8 @@ def test_sextupole_keeps_elegants_meaning_of_n_kicks():
         ({"n_cells": 9, "cell_length": 0.1}, {}, 27),  # 3 per cell
         ({}, {"n_kicks": 5}, 5),
         ({"n_cells": 9, "cell_length": 0.1}, {"n_kicks": 5}, 5),
+        # CLARA's summary.json dumps n_kicks: 0, which xtrack took as one kick
+        ({"n_cells": 9, "cell_length": 0.1}, {"n_kicks": 0}, 27),
         ({}, {}, None),  # neither: left to xtrack (a single kick)
     ],
 )

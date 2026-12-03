@@ -1607,15 +1607,9 @@ class SolenoidTranslator(BaseElementTranslator):
         self.Brho = Brho or self.Brho
         obj = bdsim_conversion.bdsim_conversion_rules[self.hardware_type]
         keywords = self._bdsim_keywords(obj, section_aperture)
-        if "ks" in keywords:
-            self._check_rigidity("BDSIM")
-            if self.Brho:
-                keywords["ks"] = self.magnetic.field_amplitude / self.Brho
-            else:
-                keywords.pop("ks")
-        return obj(
-            **self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set)
-        )
+        self._check_rigidity("BDSIM")
+        keywords["ks"] = self.magnetic.field_amplitude / self.Brho if self.Brho else 0.0
+        return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
 
 
 class WigglerTranslator(BaseElementTranslator):
