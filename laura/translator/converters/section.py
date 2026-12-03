@@ -142,6 +142,21 @@ def fix_ring_reference(translators: dict, geometry) -> None:
             simulation.change_p0 = 0
 
 
+def _bdsim_rigidity_after(cavity, Brho: float) -> float:
+    """``Brho`` past a written BDSIM ``rfcavity`` (or its slices), raised as
+    BDSIM's design particle is for its default ``constantinz`` field: by
+    ``gradient * l * cos(phase)`` per unit charge, whatever the frequency
+    (``BDSBeamlineIntegral::Integrate``)."""
+    # an electron's mass, as to_gpt; a user cavityFieldType=pillbox adds a transit-time factor
+    mc2 = electron_mass * speed_of_light**2 / elementary_charge
+    gain = sum(
+        float(s.get("gradient", 0.0)) * float(s["l"]) * np.cos(float(s.get("phase", 0.0)))
+        for s in (cavity if isinstance(cavity, list) else [cavity])
+    )
+    kinetic = np.hypot(Brho * speed_of_light, mc2) - mc2 + gain
+    return float(np.copysign(np.sqrt(kinetic * (kinetic + 2 * mc2)) / speed_of_light, Brho))
+
+
 class SectionLatticeTranslator(SectionLattice):
     """
     Translator class for converting a :class:`~laura.models.element_list.SectionLattice` instance into a string or
@@ -1029,7 +1044,7 @@ class SectionLatticeTranslator(SectionLattice):
         Parameters
         ----------
         energy: float
-            Beam energy at the start of the section [MeV]
+            Reference momentum pc at the start of the section [MeV]
         breakstr: str
             String for separating sections in the lattice file.
 
@@ -1690,11 +1705,6 @@ class SectionLatticeTranslator(SectionLattice):
                 return any(_is_symbolic(v) for v in val)
             return False
 
-        Brho = (
-            float(particle_ref.p0c[0] / (299792458.0 * particle_ref.q0))
-            if isinstance(particle_ref, xt.Particles)
-            else 0.0
-        )
         gamma = (
             float(particle_ref.gamma0[0])
             if isinstance(particle_ref, xt.Particles)
@@ -1711,6 +1721,12 @@ class SectionLatticeTranslator(SectionLattice):
                         revolution_frequency=self.revolution_frequency,
                     )
                 elif isinstance(element, SolenoidTranslator):
+                    # ks is read against the p0c here, which each cavity's edges raise
+                    Brho = (
+                        float(p0c / (speed_of_light * particle_ref.q0))
+                        if p0c is not None
+                        else 0.0
+                    )
                     parts = element.to_xsuite(beam_length=beam_length, Brho=Brho)
                 elif isinstance(element, MatrixTransformTranslator):
                     parts = element.to_xsuite(beam_length=beam_length, gamma=gamma)
@@ -1769,11 +1785,15 @@ class SectionLatticeTranslator(SectionLattice):
                         and element.simulation.change_p0
                     )
                     if edges:
-                        entrance, increase, exit, p0c = element.xsuite_edges(obj, p0c)
+                        entrance, ahead, after, retime, exit, p0c = element.xsuite_edges(
+                            obj, p0c, float(particle_ref.mass0)
+                        )
                         line.append(f"{name}_entrance", entrance)
-                        line.append(f"{name}_p0c", increase)
+                        line.append(f"{name}_p0c", ahead)
                     line.append(*args)
                     if edges:
+                        line.append(f"{name}_p0c_exit", after)
+                        line.append(f"{name}_zeta", retime)
                         line.append(f"{name}_exit", exit)
                 element_types[element.name] = element.hardware_type
         if p0c is None and any(
@@ -2027,6 +2047,7 @@ class SectionLatticeTranslator(SectionLattice):
         charge_sign: int | float = 1,
         integrator_set: str = "bdsimmatrix",
         Brho: float = 0.0,
+        rf_slices_per_wavelength: int = 10,
     ) -> "Machine":
         """
         Create a BDSIM-compatible Machine object based on the lattice information.
@@ -2044,7 +2065,13 @@ class SectionLatticeTranslator(SectionLattice):
             BDSIM ``integratorSet`` option the lattice will be tracked with; see
             :meth:`~laura.translator.converters.base.BaseElementTranslator.to_bdsim`.
         Brho: float
-            Magnetic rigidity [T*m] of the reference particle, for solenoids.
+            Magnetic rigidity [T*m] of the reference particle at the start of
+            the section, for solenoids. BDSIM scales ``ks`` by its design
+            rigidity, which it raises through each cavity, so this is raised
+            the same way.
+        rf_slices_per_wavelength: int
+            Slices each RF cavity is written as, per RF wavelength; see
+            :meth:`~laura.translator.converters.cavity.RFCavityTranslator.to_bdsim`.
 
         Returns
         -------
@@ -2081,12 +2108,16 @@ class SectionLatticeTranslator(SectionLattice):
 
         for d in elem_dict.values():
             kwargs = {"Brho": Brho} if isinstance(d, SolenoidTranslator) else {}
+            if isinstance(d, RFCavityTranslator):
+                kwargs = {"rf_slices_per_wavelength": rf_slices_per_wavelength}
             built = d.to_bdsim(
                 section_aperture=section_aperture,
                 charge_sign=charge_sign,
                 integrator_set=integrator_set,
                 **kwargs,
             )
+            if Brho and isinstance(d, RFCavityTranslator):
+                Brho = _bdsim_rigidity_after(built, Brho)
             # a thin multipole with skew terms comes back as several elements
             elements.extend(built if isinstance(built, list) else [built])
 
@@ -2116,6 +2147,20 @@ class SectionLatticeTranslator(SectionLattice):
             if definitions:
                 with open(f"{self.directory}/{variables_file}", "w") as vfile:
                     vfile.write(definitions)
-            machine.Write(f"{self.directory}/{sanitized_name}.gmad")
+            main_file = f"{self.directory}/{sanitized_name}.gmad"
+            machine.Write(main_file)
+            # pybdsim 3.9 writes `use` last, after the samplers; BDSIM needs it before them
+            with open(main_file) as f:
+                lines = f.readlines()
+            use = [line for line in lines if line.startswith("use,")]
+            if use:
+                lines.remove(use[0])
+                sequence = next(
+                    i for i, line in enumerate(lines) if line.startswith("include")
+                    and line.rstrip().endswith("_sequence.gmad;")
+                )
+                lines.insert(sequence + 1, use[0])
+                with open(main_file, "w") as f:
+                    f.writelines(lines)
 
         return machine

@@ -116,6 +116,31 @@ class TestControlVariableApply:
             pytest.approx(120.0)
         )
 
+    def test_element_apply_controls(self):
+        element, *_ = make_quad()
+        element.apply_controls("k1l_control")
+        assert element.magnetic.k1l == pytest.approx(0.2)
+        bare = Quadrupole(name="Q2", machine_area="AREA")
+        bare.apply_controls()  # no controls: nothing to do
+
+    def test_unset_value_warns_and_leaves_target(self):
+        element, controls_info, cv = make_quad()
+        cv.value = None
+        with pytest.warns(UserWarning, match="k1l_control not set"):
+            controls_info.apply(element)
+        assert element.magnetic.k1l == 0.0
+
+    def test_apply_only_the_named_variables(self):
+        element, controls_info, cv = make_quad()
+        unset = ControlVariable(
+            identifier="other", protocol="CA", target="magnetic.length",
+            expression={"op": "mul", "args": ["other", 2]},
+        )
+        element.controls.variables["other"] = unset
+        controls_info.apply(element, "k1l_control")
+        assert element.magnetic.k1l == pytest.approx(0.2)
+        assert element.magnetic.length == 2.0
+
     def test_call_rejects_private_attributes(self):
         expr = {"call": "magnetic.__class__", "args": []}
         with pytest.raises(ValueError, match="private"):

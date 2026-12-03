@@ -310,6 +310,12 @@ class Element(BaseElement, _ElementBase):
             if getattr(self, attribute) is None:
                 setattr(self, attribute, factory())
 
+    def apply_controls(self, *names: str, **context: Any) -> None:
+        """Set this element's control targets from their expressions, or only
+        those of the variables in ``names``; see `ControlsInformation.apply`."""
+        if self.controls is not None:
+            self.controls.apply(self, *names, **context)
+
     _RETYPE_KEEPS: ClassVar[tuple] = (
         "name",
         "alias",

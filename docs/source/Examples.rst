@@ -1,11 +1,11 @@
 .. _examples:
 
-Examples
-========
+Building a machine from scratch
+===============================
 
-This section provides practical examples for creating and working with LAURA elements, lattices, and machine models
-in pure Python. These examples demonstrate the fundamental workflows for building accelerator lattice descriptions
-programmatically.
+Elements, sections, layouts and models built in Python, one step at a time. To load an existing
+machine instead, see :doc:`GettingStarted`; to export one to a simulation code, see
+:ref:`translator`. The code on this page runs in the test suite.
 
 .. _creating-elements:
 
@@ -103,15 +103,16 @@ Full element definitions include electrical, manufacturer, and simulation proper
    alias for ``read_tolerance``.
 
 
-Importing from YAML
--------------------
+An element in YAML
+------------------
 
-Elements can also be created from YAML files:
+A machine on disk is one YAML file per element, plus the sections and layouts files that
+:doc:`GettingStarted` loads. One element's file looks like this:
 
 .. code-block:: yaml
 
   # INJ-MAG-DIP-01.yaml
-  alias: INJ:DIP1
+  alias: [INJ:DIP1]
   controls:
     variables:
       readback:
@@ -174,14 +175,13 @@ Elements can also be created from YAML files:
     survey:
       position: [0.0, 0.0, 0.0]
       rotation: [0.0, 0.0, 0.0]
-  subelement: false
   virtual_name: V-INJ-MAG-DIP-01
   
-This can then be loaded in as a :mod:`LAURA` object:
+and loads on its own as a :mod:`LAURA` element (:doc:`Interfaces` lists the other readers):
 
 .. code-block:: python
 
-  from laura.importers import interpret_yaml_element, read_yaml_element_file
+  from laura.importers import read_yaml_element_file
 
   filename = "INJ-MAG-DIP-01.yaml"
 
@@ -260,7 +260,7 @@ Automatically insert drift spaces between elements:
 .. code-block:: python
 
     # Create drifts between elements
-    elements_with_drifts = section.createDrifts()
+    elements_with_drifts = section.create_drifts()
 
     print(list(elements_with_drifts))
     # ['BPM-01', 'INJECTOR_drift_1', 'QUAD-01', 'INJECTOR_drift_2', 'BPM-02']
@@ -566,16 +566,8 @@ A runnable walk over a complete RF drive chain, including a feedback loop, is in
 
 .. _example-rdf-sparql:
 
-Querying a Model
-~~~~~~~~~~~~~~~~
+Next
+----
 
-A machine model can be serialised to RDF or queried in place with SPARQL; both require
-``pip install "laura-accelerator[rdf]"``. See :ref:`interfaces` for details.
-
-.. code-block:: python
-
-    model.export_rdf("machine.ttl")
-
-    rows = model.sparql(
-        "SELECT ?name WHERE { ?e rdf:type laura:Dipole ; laura:name ?name . }"
-    )
+* :doc:`Interfaces` -- saving a model as YAML, SQL or RDF, and querying it with SPARQL.
+* :ref:`translator` -- exporting it to a simulation code.

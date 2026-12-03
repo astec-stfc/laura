@@ -64,10 +64,12 @@ class ContainerTranslator:
         charge_sign: int | float = 1,
         integrator_set: str = "bdsimmatrix",
         Brho: float = 0.0,
+        rf_slices_per_wavelength: int = 10,
     ) -> Dict[str, Any]:
         return self._fan_out(
             "to_bdsim", save=save, charge_sign=charge_sign,
             integrator_set=integrator_set, Brho=Brho,
+            rf_slices_per_wavelength=rf_slices_per_wavelength,
         )
 
     def to_xsuite(
