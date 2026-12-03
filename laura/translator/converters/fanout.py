@@ -8,6 +8,7 @@ from textwrap import wrap
 from typing import Any, Callable, Dict, Iterator, Tuple
 
 from ..utils.functions import elegant_functional_definitions, sanitize_string
+from ..utils.reference import reference_momentum
 
 
 def wrap_lattice_line(line: str) -> str:
@@ -52,32 +53,60 @@ class ContainerTranslator:
     def to_astra(self) -> Dict[str, Any]:
         return self._fan_out("to_astra")
 
-    def to_ocelot(self, save: bool = False, Brho: float = 0.0) -> Dict[str, Any]:
-        return self._fan_out("to_ocelot", save=save, Brho=Brho)
+    def _momentum(self, Brho, momentum, energy, particle) -> Dict[str, Any]:
+        """The reference-momentum arguments for each child, which resolves them against its own
+        ``reference_energy``; a container's own ``particle`` wins."""
+        return dict(Brho=Brho, momentum=momentum, energy=energy, particle=self.particle or particle)
 
-    def to_cheetah(self, save: bool = False, Brho: float = 0.0) -> Dict[str, Any]:
-        return self._fan_out("to_cheetah", save=save, Brho=Brho)
+    def to_ocelot(
+        self,
+        *,
+        save: bool = False,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+    ) -> Dict[str, Any]:
+        return self._fan_out("to_ocelot", save=save, **self._momentum(Brho, momentum, energy, particle))
+
+    def to_cheetah(
+        self,
+        *,
+        save: bool = False,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+    ) -> Dict[str, Any]:
+        return self._fan_out("to_cheetah", save=save, **self._momentum(Brho, momentum, energy, particle))
 
     def to_bdsim(
         self,
+        *,
         save: bool = False,
         charge_sign: int | float = 1,
         integrator_set: str = "bdsimmatrix",
-        Brho: float = 0.0,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
         rf_slices_per_wavelength: int = 10,
     ) -> Dict[str, Any]:
         return self._fan_out(
             "to_bdsim", save=save, charge_sign=charge_sign,
-            integrator_set=integrator_set, Brho=Brho,
+            integrator_set=integrator_set,
             rf_slices_per_wavelength=rf_slices_per_wavelength,
+            **self._momentum(Brho, momentum, energy, particle),
         )
 
     def to_xsuite(
         self,
         beam_length: int,
+        *,
         env: Any = None,
         particle_ref: Any = None,
         save: bool = False,
+        turns: int = 1,
     ) -> Dict[str, Any]:
         return self._fan_out(
             "to_xsuite",
@@ -85,11 +114,15 @@ class ContainerTranslator:
             env=env,
             particle_ref=particle_ref,
             save=save,
+            turns=turns,
         )
 
     def to_impactx(
         self,
+        *,
         model: str = "exact",
+        Brho: float | None = None,
+        momentum: float | None = None,
         energy: float | None = None,
         particle: str = "electron",
         save: bool = False,
@@ -104,9 +137,9 @@ class ContainerTranslator:
         ----------
         model: str
             Fidelity tier: ``"linear"``, ``"paraxial"`` or ``"exact"``
-        energy: float, optional
-            Beam energy [eV] for this section; defaults to
-            :attr:`reference_energy`.
+        Brho, momentum, energy:
+            Reference momentum, resolved by each section; see
+            :meth:`~laura.translator.converters.section.SectionLatticeTranslator._reference`.
         particle: str
             Particle species
         save: bool, optional
@@ -117,6 +150,8 @@ class ContainerTranslator:
         return self._fan_out(
             "to_impactx",
             model=model,
+            Brho=Brho,
+            momentum=momentum,
             energy=energy,
             particle=self.particle or particle,
             save=save,
@@ -125,8 +160,8 @@ class ContainerTranslator:
 
     def to_bmad(
         self,
-        particle: str | None = None,
         *,
+        particle: str | None = None,
         space_charge_n_bin: int | None = None,
         initial_twiss: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
@@ -159,25 +194,34 @@ class ContainerTranslator:
         )
 
     def to_rftrack(
-        self, P_Q: float = float("nan"), save: bool = False
+        self,
+        *,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+        P_Q: float | None = None,
+        save: bool = False,
+        sc_nsteps: int = 0,
     ) -> Dict[str, Any]:
         """
-        Create one RF-Track ``Lattice`` per section.
-
-        Parameters
-        ----------
-        P_Q: float
-            Beam reference momentum-over-charge [MV/c].
-        save: bool
-            See :meth:`~laura.translator.converters.section.SectionLatticeTranslator.to_rftrack`.
+        Create one RF-Track ``Lattice`` per section, with the arguments of
+        :meth:`~laura.translator.converters.section.SectionLatticeTranslator.to_rftrack`.
         """
-        return self._fan_out("to_rftrack", P_Q=P_Q, save=save)
+        return self._fan_out(
+            "to_rftrack", P_Q=P_Q, save=save, sc_nsteps=sc_nsteps,
+            **self._momentum(Brho, momentum, energy, particle),
+        )
 
     def to_madx(
         self,
+        *,
         beam: Dict[str, Any] | None = None,
         refer: str = "entry",
-        Brho: float = 0.0,
+        Brho: float | str | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
     ) -> Dict[str, Any]:
         """
         Create one MAD-X ``SEQUENCE`` per section, keyed by
@@ -195,8 +239,9 @@ class ContainerTranslator:
             :meth:`~laura.translator.converters.section.SectionLatticeTranslator.to_madx`.
         refer: str
             Element reference position, forwarded to every section.
-        Brho: float
-            Rigidity ``p / q`` [T*m], forwarded to every section.
+        Brho, momentum, energy, particle:
+            Reference momentum, resolved by each section; see
+            :meth:`~laura.translator.converters.section.SectionLatticeTranslator._reference`.
         """
         return self._fan_out(
             "to_madx",
@@ -205,7 +250,7 @@ class ContainerTranslator:
                 "beam": beam.get(name) if isinstance(beam, dict) else None
             },
             refer=refer,
-            Brho=Brho,
+            **self._momentum(Brho, momentum, energy, particle),
         )
 
     def _elegant_body(
@@ -223,7 +268,14 @@ class ContainerTranslator:
         raise NotImplementedError
 
     def to_elegant(
-        self, string: str = "", charge: float | None = None, Brho: float = 0.0
+        self,
+        *,
+        string: str = "",
+        charge: float | None = None,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
     ) -> str:
         """
         Create an elegant-compatible lattice file.
@@ -234,16 +286,20 @@ class ContainerTranslator:
             Placed ahead of element definitions
         charge: float, optional
             Adds a ``CHARGE`` element at the head of each ``LINE``.
-        Brho: float
-            Magnetic rigidity [T*m]; see
-            :meth:`~laura.translator.converters.section.SectionLatticeTranslator.to_elegant`.
+        Brho, momentum, energy, particle:
+            Reference momentum, for AC dipoles; see
+            :func:`~laura.translator.utils.reference.reference_momentum`. A container has no
+            ``reference_energy`` to fall back on.
 
         Returns
         -------
         str
             String for the ELEGANT lattice file
         """
-        definitions, lines = self._elegant_body(charge=charge, Brho=Brho)
+        ref = reference_momentum(
+            Brho=Brho, momentum=momentum, energy=energy, particle=self.particle or particle
+        )
+        definitions, lines = self._elegant_body(charge=charge, Brho=ref.brho if ref else 0.0)
         return (
             elegant_functional_definitions(
                 self.functional_definitions, self.resolve_functional
@@ -253,7 +309,7 @@ class ContainerTranslator:
             + lines
         )
 
-    def to_genesis(self, string: str = "") -> str:
+    def to_genesis(self, *, string: str = "") -> str:
         """
         Create a Genesis-compatible (v4) lattice file.
 

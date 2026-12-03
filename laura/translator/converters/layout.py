@@ -295,7 +295,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
             lines += f"\n{wrap_lattice_line(line)}\n\n\n"
         return definitions, lines
 
-    def to_pals(self, particle: str | None = None) -> str:
+    def to_pals(self, *, particle: str | None = None) -> str:
         """
         Create a PALS document holding this layout's sections as the branches of
         one lattice.
@@ -316,7 +316,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
         ]
         return pals_document(beamlines, self.name)
 
-    def to_narad(self, particle: str | None = None, **kwargs) -> str:
+    def to_narad(self, *, particle: str | None = None, **kwargs) -> str:
         """
         Create a NARAD instance holding this layout's sections, one beamline each.
 
@@ -337,7 +337,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
         """
         return narad_yaml(dict(self._children()), self.particle or particle, **kwargs)
 
-    def to_pals_multipass(self, particle: str | None = None) -> str:
+    def to_pals_multipass(self, *, particle: str | None = None) -> str:
         """
         Create a PALS document holding this whole beam path as one branch, with
         a multipass section written as a nested ``multipass`` ``BeamLine``.
@@ -421,8 +421,8 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
 
     def to_bmad_multipass(
         self,
-        particle: str | None = None,
         *,
+        particle: str | None = None,
         space_charge_n_bin: int | None = None,
         initial_twiss: Any = None,
         reference_energy: float | None = None,
