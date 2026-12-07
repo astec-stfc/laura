@@ -12,6 +12,8 @@ from laura.models.element import (
     CombinedCorrector,
     MatrixTransform,
     NonLinearLens,
+    PlasmaLens,
+    Quadrupole,
     RFCavity,
     Sextupole,
     Solenoid,
@@ -90,6 +92,14 @@ ELEMENTS = [
         machine_area="S",
         physical={"s": 9.0, "length": 0.5},
         simulation={"r_matrix": np.eye(6) + 0.1 * np.arange(36).reshape(6, 6)},
+    ),
+    PlasmaLens(name="apl", machine_area="S", physical={"s": 9.6, "length": 0.1}, focusing_strength=50.0),
+    Quadrupole(
+        name="q_rect",
+        machine_area="S",
+        physical={"s": 10.0, "length": 0.3},
+        magnetic={"length": 0.3, "k1l": 0.3},
+        aperture={"shape": "rectangular", "horizontal_size": 0.01, "vertical_size": 0.02},
     ),
 ]
 

@@ -46,6 +46,11 @@ def _parts(dicts: list, i: int) -> int:
     names = [d.get("name") or "" for d in dicts[i : i + 3]]
     types = [d["type"] for d in dicts[i : i + 3]]
     stem = _stem(names[0])
+    if types[0] == "Aperture" and names[0].endswith("_bore_entry"):
+        inner = _parts(dicts, i + 1)
+        after = dicts[i + 1 + inner : i + 2 + inner]
+        if [d.get("name") for d in after] == [names[0][: -len("entry")] + "exit"]:
+            return inner + 2
     if types[0] == "LinearMap" and names[0] == f"{stem}_entrance":
         inner = _parts(dicts, i + 1)
         after = dicts[i + 1 + inner : i + 2 + inner]
@@ -166,9 +171,11 @@ class ImpactXLatticeImporter(LatticeImporter):
                     "as in ImpactX's inverse elements."
                 )
             s += length
+            bores = [d for d in group if (d.get("name") or "").endswith(("_bore_entry", "_bore_exit"))]
+            core = [d for d in group if d not in bores]
             body = next(
-                (d for d in group if d["type"] not in ("DipEdge", "LinearMap", *_DRIFTS)),
-                group[0],
+                (d for d in core if d["type"] not in ("DipEdge", "LinearMap", *_DRIFTS)),
+                core[0],
             )
             if body["type"] in _DRIFTS:
                 continue
@@ -199,6 +206,12 @@ class ImpactXLatticeImporter(LatticeImporter):
                     "shape": "circular" if bore[0] == bore[1] else "elliptical",
                     "horizontal_size": bore[0],
                     "vertical_size": bore[1],
+                }
+            if bores:
+                data["aperture"] = {
+                    "shape": "rectangular",
+                    "horizontal_size": bores[0]["aperture_x"],
+                    "vertical_size": bores[0]["aperture_y"],
                 }
             built.append((laura_type, data))
         names = number_repeated_names([data["name"] for _, data in built])
@@ -252,6 +265,10 @@ class ImpactXLatticeImporter(LatticeImporter):
                 "dimensional_parameter": d["cnll"],
             }
             return laura_elements.NonLinearLens
+        elif kind == "ChrPlasmaLens":
+            gradient = d["k"] if d.get("unit") in (1, "T-m") else d["k"] * self._ref("brho", name)
+            data["focusing_strength"] = -gradient
+            return laura_elements.PlasmaLens
         elif kind == "Aperture":
             if (
                 d.get("action", "transmit") != "transmit"

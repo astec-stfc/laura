@@ -779,7 +779,7 @@
      - --
      - ``ActivePlasmaLens``
      - *drift*
-     - *drift*
+     - ✓
      - ✓
    * - ``Quadrupole``
      - ``Quadrupole``

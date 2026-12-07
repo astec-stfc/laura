@@ -758,8 +758,10 @@ class BaseElementTranslator(PhysicalBaseElement):
             Design particle; its mass normalises the RF voltage.
         field_maps: bool
             Write a cavity with a standing-wave field map as a thick
-            ``RFCavity``, rather than a thin ``ShortRF``;
-            see :func:`~laura.translator.conversion_rules.codes.impactx_conversion.field_map_cavity`.
+            ``RFCavity``, rather than a thin ``ShortRF``, and a solenoid with
+            an on-axis field map as a ``SoftSolenoid``; see
+            :func:`~laura.translator.conversion_rules.codes.impactx_conversion.field_map_cavity`
+            and :func:`~laura.translator.conversion_rules.codes.impactx_conversion.field_map_solenoid`.
 
         Returns
         -------
