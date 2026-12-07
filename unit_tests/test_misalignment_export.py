@@ -472,3 +472,23 @@ def test_cheetah_follows_a_sideways_step_in_the_layout_with_a_patch_if_asked():
         sigma_px=torch.tensor(1e-12, dtype=f64), dtype=f64,
     )
     assert float(segment.track(beam).mu_x) == pytest.approx(-2e-3, abs=1e-9)
+
+
+@pytest.mark.parametrize("kind, native_kind, length", [
+    ("Valve", "Device", 0.3),  # was a Drift (xtrack >= 0.114.1)
+    ("BeamPositionMonitor", "BeamStatsMonitor", 0.0),  # was a BeamPositionMonitor
+])
+def test_xsuite_keeps_the_offset_of_passive_hardware(kind, native_kind, length):
+    """Passive hardware becomes an Xtrack element that can be misaligned."""
+    xt = pytest.importorskip("xtrack")
+    if not hasattr(xt, native_kind):
+        pytest.skip(f"xtrack has no {native_kind}")
+    from laura.models import element
+
+    hardware = getattr(element, kind)(name="v", machine_area="S",
+                  physical={"s": 0.5, "length": length, "error": {"position": {"x": 1e-3, "y": -2e-3}}})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        native = section(hardware).to_xsuite(beam_length=1, save=False)["v"]
+    assert isinstance(native, getattr(xt, native_kind))
+    assert (native.shift_x, native.shift_y) == pytest.approx((1e-3, -2e-3))

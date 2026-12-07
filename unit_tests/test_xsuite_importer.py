@@ -582,13 +582,14 @@ def test_initial_twiss_is_imported_as_twiss_match():
 
 
 def test_bpm_survives_a_round_trip_through_xtrack():
-    """Xtrack has a real BeamPositionMonitor; codes like Ocelot get a generic monitor."""
+    """Xtrack has a real beam-position monitor (BeamStatsMonitor, the deprecated
+    BeamPositionMonitor's successor); codes like Ocelot get a generic monitor."""
     native_type, properties = _to_xsuite(
         BeamPositionMonitor(name="BPM1", machine_area="AREA", physical={"length": 0.0})
     )
     line = xt.Line(elements=[native_type(**properties)], element_names=["BPM1"])
 
-    assert native_type is xt.BeamPositionMonitor
+    assert native_type is getattr(xt, "BeamStatsMonitor", xt.BeamPositionMonitor)
     element = XsuiteLatticeImporter(line=line).create_element_dictionary()["BPM1"]
     assert element.hardware_type == "Beam_Position_Monitor"
 
@@ -700,3 +701,17 @@ def test_the_section_takes_its_reference_energy_from_particle_ref(p0c):
         assert energy is None
     else:
         assert energy == pytest.approx(np.hypot(p0c, xt.ELECTRON_MASS_EV))
+
+
+def test_a_device_is_imported_as_a_diagnostic():
+    """xtrack's MAD-X loader makes instruments, monitors and collimators Devices; they were skipped."""
+    if not hasattr(xt, "Device"):
+        pytest.skip("xtrack < 0.114.1 has no Device")
+    line = xt.Line(
+        elements=[xt.Drift(length=1.0), xt.Device(length=0.2), xt.Drift(length=1.0)],
+        element_names=["d1", "inst", "d2"],
+    )
+    with pytest.warns(UserWarning, match="Diagnostic"):
+        elements = XsuiteLatticeImporter(line=line).create_element_dictionary()
+    assert elements["inst"].hardware_type == "Diagnostic"
+    assert elements["inst"].physical.length == pytest.approx(0.2)

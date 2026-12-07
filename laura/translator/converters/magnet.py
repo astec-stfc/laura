@@ -1148,10 +1148,60 @@ class SolenoidTranslator(BaseElementTranslator):
         self._check_rigidity("MAD-X")
         return super().to_madx(at=at)
 
-    def to_xsuite(self, beam_length: int, Brho: float = 0.0) -> tuple:
+    def to_xsuite(self, beam_length: int, Brho: float = 0.0, field_maps: bool = False) -> tuple | list:
+        """A hard-edge ``UniformSolenoid``, or with ``field_maps`` its field map (:meth:`_xsuite_field_map`)."""
         self.Brho = Brho or self.Brho
         self._check_rigidity("Xsuite")
-        return super().to_xsuite(beam_length)
+        pieces = self._xsuite_field_map() if field_maps else None
+        return pieces or super().to_xsuite(beam_length)
+
+    def _xsuite_field_map(self) -> list | None:
+        """
+        The on-axis field map (``simulation.field_definition``, ``1DMagnetoStatic``) as one
+        ``xt.SplineBoris`` (xtrack >= 0.106) per map interval, which Xsuite expands off axis,
+        fringes included. Scaled to ``field_amplitude`` at its peak and placed from the field
+        reference position. None without such a map.
+        """
+        import xtrack as xt
+
+        self.start_write()
+        field = self.simulation.field_definition
+        field_type = getattr(field, "field_type", None)
+        field_type = field_type.decode() if isinstance(field_type, bytes) else field_type
+        if field_type != "1DMagnetoStatic" or not hasattr(xt, "SplineBoris"):
+            return None
+        length = self.physical.length
+        offset = self.get_field_reference_position()[2] - np.asarray(self.physical.start.array)[2]
+        z = np.asarray(field.z_values, dtype=float) + offset
+        bz = np.asarray(field.Bz.value.val, dtype=float)
+        bz = bz / np.abs(bz).max() * float(self.resolve(self.magnetic.field_amplitude))
+        outside = (z < -1e-9) | (z > length + 1e-9)
+        if np.abs(bz[outside]).max(initial=0.0) > 0.01 * np.abs(bz).max():
+            warn(
+                f"{self.name}: its field map runs past the element, which Xsuite cuts off; "
+                "lengthen the element to cover the map."
+            )
+        knots = np.unique(np.concatenate(([0.0, length], z[~outside])))
+        values = np.interp(knots, z, bz, left=0.0, right=0.0)
+        slopes = np.gradient(values, knots)
+        zero = xt.Spline4(0.0, 0.0, 0.0, 0.0, 0.0)
+        pieces = []
+        for i, (s0, s1) in enumerate(zip(knots, knots[1:])):
+            h = s1 - s0
+            b0, b1, d0, d1 = values[i], values[i + 1], slopes[i], slopes[i + 1]
+            spline = xt.Spline4(
+                val_start=b0, der_start=d0, val_end=b1, der_end=d1,
+                mean=(b0 + b1) / 2 + (d0 - d1) * h / 12,  # a cubic Hermite's mean
+            )
+            c0 = (6 * (b1 - b0) / h - 4 * d0 - 2 * d1) / h
+            c1 = (-6 * (b1 - b0) / h + 2 * d0 + 4 * d1) / h
+            gradient = xt.Spline4(-d0 / 2, -c0 / 2, -d1 / 2, -c1 / 2, -(b1 - b0) / (2 * h))
+            name = self.name if i == 0 else f"{self.name}_{i}"
+            steps = max(1, int(np.ceil(h / 1e-3)))  # Boris steps of at most a millimetre
+            pieces.append((name, xt.SplineBoris, {
+                "bs": spline, "bx": (zero, gradient), "by": (zero, zero), "length": h, "n_steps": steps,
+            }))
+        return pieces
 
     def to_elegant(self) -> str:
         text = super().to_elegant()

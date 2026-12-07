@@ -62,6 +62,7 @@ xsuite_unsupported = [
 
 _TYPE_MAP = {
     "Drift": laura_elements.Drift,
+    "Device": laura_elements.Diagnostic,
     "Bend": laura_elements.Dipole,
     "RBend": laura_elements.Dipole,
     "DipoleEdge": laura_elements.Marker,
@@ -78,7 +79,7 @@ _TYPE_MAP = {
     "BeamPositionMonitor": laura_elements.BeamPositionMonitor,
     "BeamProfileMonitor": laura_elements.Screen,
     "BeamSizeMonitor": laura_elements.Screen,
-    "BeamStatsMonitor": laura_elements.Screen,
+    "BeamStatsMonitor": laura_elements.BeamPositionMonitor,  # xtrack's successor to it
     "ParticlesMonitor": laura_elements.Screen,
     "LastTurnsMonitor": laura_elements.Screen,
     "LimitEllipse": laura_elements.Collimator,
@@ -116,12 +117,14 @@ _ORDER_TYPES = {
     3: laura_elements.Octupole,
 }
 _LOSSY_CONVERSIONS = {
+    "Device": "Xtrack's passive element (a MAD-X instrument, monitor or collimator) "
+    "says nothing of which, so it became a Diagnostic",
     "DipoleEdge": "no adjacent Bend/RBend was found, so its edge-focusing "
     "parameters (e1, hgap, fint) were not represented",
     "BeamPositionMonitor": "sampling and turn configuration was not represented",
     "BeamProfileMonitor": "sampling and profile-bin configuration was not represented",
     "BeamSizeMonitor": "beam-size statistics were reduced to a Screen",
-    "BeamStatsMonitor": "weighted beam statistics were reduced to a Screen",
+    "BeamStatsMonitor": "turn, bunch, slice and statistics configuration was not represented",
     "ParticlesMonitor": "particle-coordinate logging was reduced to a Screen",
     "LastTurnsMonitor": "particle-loss history was reduced to a Screen",
     "LimitRectEllipse": "the compound shape was reduced to its bounding size",

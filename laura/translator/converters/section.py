@@ -1823,6 +1823,7 @@ class SectionLatticeTranslator(SectionLattice):
         particle_ref: Any = None,
         save=True,
         turns: int = 1,
+        field_maps: bool = False,
     ) -> "Line":
         """
         Create an Xsuite-compatible lattice line object based on the lattice information.
@@ -1839,6 +1840,10 @@ class SectionLatticeTranslator(SectionLattice):
             Flag to indicate whether to save the `Line` to JSON.
         turns: int
             How many turns the line will be tracked for.
+        field_maps: bool
+            Solenoids with an on-axis field map as ``xt.SplineBoris`` pieces through it,
+            rather than hard-edge; see
+            :meth:`~laura.translator.converters.magnet.SolenoidTranslator.to_xsuite`.
 
         Returns
         -------
@@ -1888,7 +1893,9 @@ class SectionLatticeTranslator(SectionLattice):
                         if p0c is not None
                         else 0.0
                     )
-                    parts = element.to_xsuite(beam_length=beam_length, Brho=Brho)
+                    parts = element.to_xsuite(
+                        beam_length=beam_length, Brho=Brho, field_maps=field_maps
+                    )
                 elif isinstance(element, MatrixTransformTranslator):
                     parts = element.to_xsuite(beam_length=beam_length, gamma=gamma)
                 else:
@@ -1930,6 +1937,15 @@ class SectionLatticeTranslator(SectionLattice):
                             misalignment["rot_shift_anchor"] = (
                                 element.physical.length / 2
                             )
+                        # a field-map solenoid (SplineBoris) takes only shift_x / shift_y
+                        fields = component._xofields
+                        dropped = [k for k in misalignment if k not in fields and k != "rot_shift_anchor"]
+                        if dropped:
+                            warn(
+                                f"{element.name}: Xsuite's {component.__name__} takes no "
+                                f"{', '.join(dropped)}, so they are dropped."
+                            )
+                        misalignment = {k: v for k, v in misalignment.items() if k in fields}
                         properties.update(misalignment)
                     if any(_is_symbolic(v) for v in properties.values()):
                         env.new(name, component, **properties)

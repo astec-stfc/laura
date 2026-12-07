@@ -241,3 +241,46 @@ def test_xsuite_normalises_a_solenoid_past_a_cavity_to_the_raised_momentum():
     )
     assert p0c > 1.5 * P0C
     assert line["S2"].ks == pytest.approx(B / (-p0c / C), rel=1e-9)
+
+
+def test_xsuite_tracks_a_field_map_solenoid_as_its_hard_edge_equivalent(tmp_path):
+    """With ``field_maps`` an on-axis map becomes SplineBoris pieces, whose fringes
+    turn an electron as the hard edge of the same field integral does."""
+    xt = pytest.importorskip("xtrack")
+    if not hasattr(xt, "SplineBoris"):
+        pytest.skip("xtrack has no SplineBoris")
+    from laura.translator.utils.fields import FieldMap
+    from laura.translator.utils.fields.field_parameter import FieldParameter
+    from laura.translator.utils.units import UnitValue
+
+    w = 5e-3  # tanh fringes, 3w inside each end: the hard edge is L - 6w long
+    z = np.linspace(0, L, 501)
+    field = FieldMap()
+    field.filename = str(tmp_path / "solenoid.hdf5")
+    field.field_type = "1DMagnetoStatic"
+    field.z = FieldParameter(name="z", value=UnitValue(z, "m"))
+    bz = 0.5 * (np.tanh((z - 3 * w) / w) - np.tanh((z - L + 3 * w) / w))
+    field.Bz = FieldParameter(name="Bz", value=UnitValue(bz, "T"))
+    field.read = True
+    mapped = solenoid()
+    mapped.simulation.field_definition = field.write_field_file(code="hdf5")
+    ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV, q0=-1)
+
+    def track(line):
+        p = line.build_particles(x=[X0])
+        line.track(p)
+        return np.array([p.x[0], p.px[0], p.y[0], p.py[0]])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = section(mapped).to_xsuite(1, particle_ref=ref, save=False)
+        line = section(mapped).to_xsuite(1, particle_ref=ref, save=False, field_maps=True)
+    assert isinstance(plain["S1"], xt.UniformSolenoid)
+    assert isinstance(line["S1"], xt.SplineBoris)
+    hard = xt.Line(elements=[
+        xt.Drift(length=3 * w), xt.UniformSolenoid(length=L - 6 * w, ks=B / BRHO), xt.Drift(length=3 * w),
+    ])
+    hard.particle_ref = ref.copy()
+    x, px, y, py = got = track(line)
+    assert got == pytest.approx(track(hard), rel=0.02)
+    assert x * py - y * px == pytest.approx(0.0, abs=1e-10)  # Larmor: no angular momentum left
