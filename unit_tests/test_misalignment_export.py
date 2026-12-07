@@ -400,3 +400,13 @@ def test_cheetah_writes_offsets_and_roll():
     q = next(e for e in segment.elements if e.name == "q")
     assert q.misalignment.tolist() == pytest.approx([1e-3, -2e-3])
     assert float(q.tilt) == pytest.approx(0.106)
+
+
+def test_cheetah_warns_when_an_element_falls_back_to_a_drift():
+    """It used to fall back silently. (In a section diagnostics are zero length, so they become screens.)"""
+    cheetah = pytest.importorskip("cheetah")
+    from laura.models.element import BeamPositionMonitor
+
+    bpm = BeamPositionMonitor(name="bpm", machine_area="S", physical={"length": 0.2})
+    with pytest.warns(UserWarning, match="could not build a Cheetah BPM.*as a Drift"):
+        assert isinstance(translate_elements([bpm])["bpm"].to_cheetah(), cheetah.Drift)

@@ -570,14 +570,21 @@ class BaseElementTranslator(PhysicalBaseElement):
 
         type_conversion_rules_cheetah = cheetah_conversion.cheetah_conversion_rules
         self.start_write()
+        target = self._convert_type_cheetah(self.hardware_type)
         try:
-            obj = self._convert_type_cheetah(self.hardware_type)(
+            obj = target(
                 name=self.name,
                 length=tensor(self.physical.length, dtype=float64),
                 sanitize_name=True,
             )
         except Exception as e:
             if self.hardware_type in type_conversion_rules_cheetah:
+                fallback = Drift_Cheetah if self.physical.length > 0 else Screen_Cheetah
+                if target is not fallback:
+                    warn(
+                        f"{self.name}: could not build a Cheetah {target.__name__} ({e}); "
+                        f"tracking it as a {fallback.__name__}."
+                    )
                 if self.physical.length > 0:
                     obj = Drift_Cheetah(
                         name=self.name,

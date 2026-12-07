@@ -57,11 +57,11 @@ ocelot = [
 ]
 
 cheetah = [
-    "cheetah-accelerator>=0.7.5",
+    "cheetah-accelerator>=0.8.0",
 ]
 
 wake_t = [
-    "wake_t>=0.8.0",
+    "wake_t>=0.9",
 ]
 
 bmad = [
@@ -69,7 +69,7 @@ bmad = [
 ]
 
 bdsim = [
-    "pybdsim>=3.6.1",
+    "pybdsim>=3.9",
 ]
 
 madx = [

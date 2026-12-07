@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from typing import ClassVar, Dict, Optional, Union
 from warnings import warn
@@ -1383,13 +1384,14 @@ class SolenoidTranslator(BaseElementTranslator):
         """
         Whether :attr:`~opal_version` refers to OPAL-X rather than classic OPAL.
 
-        Classic OPAL releases are dated (``202210``); anything that does not
-        parse as such a date is treated as OPAL-X.
+        Classic OPAL releases are dated (``202210``, ``2024.1.0``, ``OPAL-2024.1.0``);
+        anything not starting with such a year is treated as OPAL-X
+        (``1.1.0``, ``OPALX-1.1.0``).
         """
         version = str(self.opal_version or "").strip().lower()
         if version.startswith("x") or "opalx" in version or "opal-x" in version:
             return True
-        return not version.isdigit()
+        return re.match(r"(opal-?)?20\d\d", version) is None
 
     def _sheet_radius(self, code: str) -> float | None:
         """None with a field map; else ``coil_radius``, at least ``code``'s
@@ -1696,6 +1698,13 @@ class CorrectorTranslator(BaseElementTranslator):
     def vangle(self) -> Union[float, str]:
         """Vertical kick angle [rad] (`magnetic.vertical_kick`)."""
         return self.magnetic.vertical_kick
+
+    def to_slipstream(self) -> SlipstreamElement:
+        """``slipstream`` record with the kick angles, which used to be dropped (a drift)."""
+        record = super().to_slipstream()
+        record.kick_x = float(self.resolve(self.hangle) or 0.0)
+        record.kick_y = float(self.resolve(self.vangle) or 0.0)
+        return record
 
     def to_opal(self, sval: float, designenergy: float | None = None) -> str:
         if self.physical.length:

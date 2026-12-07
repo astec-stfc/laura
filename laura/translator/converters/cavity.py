@@ -263,6 +263,7 @@ class RFCavityTranslator(BaseElementTranslator):
         # the exact computation _write_astra_cavity uses for ASTRA's own
         # C_pos, see SolenoidTranslator.to_slipstream()'s identical fix.
         field_ref_pos = self.get_field_reference_position()
+        deflector = self.hardware_type in ("RFDeflectingCavity", "CrabCavity")
         return SlipstreamElement(
             name=self.name,
             hardware_type=self.hardware_type,
@@ -278,7 +279,7 @@ class RFCavityTranslator(BaseElementTranslator):
             # off-crest-is-zero self.phase -- ready for slipstream's
             # ElementSpec.phase_rad = phase_deg * pi/180 unconverted, the
             # exact convention parse_elegant_lattice already assumes.
-            phase_deg=90.0 - self.phase,
+            phase_deg=-self.phase if deflector else 90.0 - self.phase,
             # ASTRA's/Injector's own convention instead (self.phase verbatim,
             # off-crest-is-zero) -- confirmed directly against
             # Injector.from_astra's own cavity construction (injector.py:595,
@@ -286,7 +287,8 @@ class RFCavityTranslator(BaseElementTranslator):
             # no transform at all -- a different convention than elegant's).
             injector_phase_deg=self.phase,
             crest_deg=self.cavity.crest,
-            voltage_v=self.voltage,
+            voltage_v=self.field_amplitude if deflector else self.voltage,
+            cell_length=self.cavity.cell_length or 0.0,
             # Same overrides to_elegant() applies: elegant's own N_KICKS
             # convention is 3 per physical cell, and a TravellingWave
             # structure forces elegant's TW1 body-focus model regardless of

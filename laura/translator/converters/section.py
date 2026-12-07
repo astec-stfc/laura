@@ -49,6 +49,7 @@ from ..utils.pals import (
 from .ac_dipole import ACDipoleTranslator
 from .aperture import ApertureTranslator
 from .cavity import RFCavityTranslator
+from .codes.bdsim import use_before_samplers
 from .codes import (
     astra_unsupported,
     bdsim_unsupported,
@@ -888,7 +889,12 @@ class SectionLatticeTranslator(SectionLattice):
             master_lattice=self.master_lattice,
             directory=self.directory,
         )
-        return [d.to_slipstream() for d in elem_dict.values()]
+        records = []
+        for d in elem_dict.values():
+            record = d.to_slipstream()
+            record.dx, record.dy, record.tilt = d.dx, d.dy, d.roll
+            records.append(record)
+        return records
 
     def to_gpt(
         self,
@@ -2166,18 +2172,6 @@ class SectionLatticeTranslator(SectionLattice):
                     vfile.write(definitions)
             main_file = f"{self.directory}/{sanitized_name}.gmad"
             machine.Write(main_file)
-            # pybdsim 3.9 writes `use` last, after the samplers; BDSIM needs it before them
-            with open(main_file) as f:
-                lines = f.readlines()
-            use = [line for line in lines if line.startswith("use,")]
-            if use:
-                lines.remove(use[0])
-                sequence = next(
-                    i for i, line in enumerate(lines) if line.startswith("include")
-                    and line.rstrip().endswith("_sequence.gmad;")
-                )
-                lines.insert(sequence + 1, use[0])
-                with open(main_file, "w") as f:
-                    f.writelines(lines)
+            use_before_samplers(main_file)
 
         return machine

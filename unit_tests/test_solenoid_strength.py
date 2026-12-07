@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from laura.models.element import Solenoid
+from laura.translator.converters.codes.bdsim import use_before_samplers
 from unit_tests import test_ac_dipole_export as ac
 from unit_tests.test_misalignment_export import section, translator
 
@@ -163,6 +164,7 @@ def test_bdsim(tmp_path):
     machine = section(solenoid()).to_bdsim(beam=beam, charge_sign=-1, Brho=BRHO)
     machine.AddSampler("S1")
     machine.Write(str(tmp_path / "lat.gmad"))
+    use_before_samplers(str(tmp_path / "lat.gmad"))
     subprocess.run(
         ["bdsim", "--file=lat.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
         cwd=tmp_path, check=True, capture_output=True,
