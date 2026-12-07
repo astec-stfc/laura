@@ -50,6 +50,7 @@ from .ac_dipole import ACDipoleTranslator
 from .aperture import ApertureTranslator
 from .cavity import RFCavityTranslator
 from .codes.bdsim import use_before_samplers
+from .codes.cheetah import set_cheetah_tracking_method
 from .codes import (
     astra_unsupported,
     bdsim_unsupported,
@@ -214,7 +215,8 @@ class SectionLatticeTranslator(SectionLattice):
     see :attr:`~laura.translator.converters.cavity.RFCavityTranslator.tw_focusing`."""
 
     cheetah_tracking_method: Literal["auto", "linear", "second_order"] = "auto"
-    """Tracking method for Cheetah's drifts, quadrupoles and dipoles. ``second_order`` is
+    """Tracking method for Cheetah's drifts, quadrupoles, dipoles and (as ``drift_kick_drift``
+    for ``second_order``) transverse deflecting cavities. ``second_order`` is
     better but slower. ``auto`` writes ``linear``, for
     :func:`~laura.translator.converters.codes.cheetah.choose_cheetah_tracking_method`
     to raise to ``second_order`` if the beam needs it."""
@@ -1648,7 +1650,6 @@ class SectionLatticeTranslator(SectionLattice):
         Segment
             A Cheetah `Segment` object.
         """
-        import cheetah
         from cheetah import Segment
 
         self._check_elements_supported("cheetah")
@@ -1673,10 +1674,9 @@ class SectionLatticeTranslator(SectionLattice):
             full_segment = Segment(elements=segment, name=self.name)
         else:
             raise ValueError(f"No cheetah elements added for {self.name}")
-        method = self.cheetah_tracking_method.replace("auto", "linear")
-        for elem in full_segment.flattened().elements:
-            if isinstance(elem, (cheetah.Drift, cheetah.Quadrupole, cheetah.Dipole)):
-                elem.tracking_method = method
+        set_cheetah_tracking_method(
+            full_segment, self.cheetah_tracking_method.replace("auto", "linear")
+        )
 
         if save:
             full_segment.to_lattice_json(filepath=f"{self.directory}/{self.name}.json")
