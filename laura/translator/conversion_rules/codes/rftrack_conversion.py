@@ -534,6 +534,7 @@ _RULES = {
     "Collimator": (build_drift, repr_drift),
     "Wakefield": (build_drift, repr_drift),
     "Marker": (build_screen, repr_screen),
+    "WireScanner": (build_screen, repr_screen),
 }
 rftrack_conversion_rules = {k: b for k, (b, _) in _RULES.items()}
 rftrack_repr_rules = {k: r for k, (_, r) in _RULES.items()}

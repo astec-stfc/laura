@@ -52,6 +52,19 @@ def space_charge_dimension(mode: Any) -> str:
     )
 
 
+BEAM_OUTPUT_TYPES = frozenset({"Screen", "Marker", "WireScanner"})
+"""``hardware_type``\\ s at which a beam distribution can be measured, and so is dumped."""
+
+
+def writes_beam(element: Any, beam_outputs: bool = True) -> bool:
+    """
+    Whether every code dumps the beam distribution at ``element``: one of
+    :data:`BEAM_OUTPUT_TYPES`, unless ``beam_outputs`` is off, leaving only the
+    dump at the end of each section.
+    """
+    return beam_outputs and element.hardware_type in BEAM_OUTPUT_TYPES
+
+
 def same_element_placement(left: Any, right: Any) -> bool:
     """True if two :class:`~laura.models.element.Element` objects occupy the
     same physical placement (position, orientation, length).

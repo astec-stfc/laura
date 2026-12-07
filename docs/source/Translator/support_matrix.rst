@@ -818,7 +818,7 @@
      - *drift*
      - ✓
    * - ``Screen``
-     - ``ParticlesMonitor``
+     - ``Marker``
      - ``Marker``
      - ``Marker``
      - ``Screen``
