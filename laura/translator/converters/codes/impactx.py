@@ -18,6 +18,9 @@ import laura.models.element as laura_elements
 from laura.utils.naming import number_repeated_names
 
 from ...conversion_rules.codes.impactx_conversion import reference
+from ...utils.fields import FieldMap
+from ...utils.fields.field_parameter import FieldParameter
+from ...utils.units import UnitValue
 from .importer import LatticeImporter, apply_misalignment
 
 _DRIFTS = ("Drift", "ChrDrift", "ExactDrift")
@@ -100,6 +103,11 @@ class ImpactXLatticeImporter(LatticeImporter):
     source_file: Optional[str] = None
     """ImpactX inputs file (``.in``)."""
 
+    field_directory: Optional[str] = None
+    """Where an ``RFCavity``'s or ``SoftSolenoid``'s on-axis field is written,
+    as ``{element}_field.impactx.hdf5``: beside :attr:`source_file`, else the
+    current directory."""
+
     energy: Optional[float] = None
     """Total energy [eV] of the reference particle, which ImpactX keeps on the
     beam."""
@@ -118,6 +126,8 @@ class ImpactXLatticeImporter(LatticeImporter):
             raise ValueError("Give exactly one of lattice or source_file.")
         if self.source_file:
             source = Path(self.source_file).resolve()
+            if self.field_directory is None:
+                object.__setattr__(self, "field_directory", str(source.parent))
             with tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp, "lattice.json")
                 read = subprocess.run(
@@ -150,6 +160,40 @@ class ImpactXLatticeImporter(LatticeImporter):
 
     def _reference_energy(self) -> Optional[float]:
         return self.energy
+
+    def _field_map(self, name: str, d: dict, length: float, key: str, **attrs) -> tuple:
+        """
+        ``d``'s on-axis field as ImpactX tracks it, written to
+        :attr:`field_directory` as a field map of ``key`` (``Ez`` or ``Bz``)
+        normalised to its peak. ImpactX keeps only the Fourier coefficients and
+        sums their series over the element; LAURA's own export still holds the
+        field they were taken from.
+
+        Returns
+        -------
+        tuple
+            ``(path, peak)``: the file and the field's peak
+        """
+        if "field_on_axis" in d:
+            z, field = np.asarray(d["z"], dtype=float), np.asarray(d["field_on_axis"], dtype=float)
+            z = (z - z[0]) * length / (z[-1] - z[0])  # ImpactX spreads it over the element
+        else:
+            cos, sin = (np.asarray(d[f"{k}_coefficients"], dtype=float) for k in ("cos", "sin"))
+            # more than twice the coefficients' samples give them back exactly
+            z = np.linspace(0.0, length, 4 * len(cos) + 1)
+            angles = np.outer(z - length / 2, 2 * pi * np.arange(len(cos)) / length)
+            field = np.cos(angles) @ cos + np.sin(angles) @ sin - cos[0] / 2
+        peak = np.abs(field).max() or 1.0
+        fieldmap = FieldMap(**attrs)
+        # one file per name; same-named elements of different fields would share the last
+        directory = Path(self.field_directory or ".").resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        fieldmap.filename = str(directory / f"{name}_field.impactx.hdf5")
+        fieldmap.z = FieldParameter(name="z", value=UnitValue(z, "m"))
+        unit = "V/m" if key == "Ez" else "T"
+        setattr(fieldmap, key, FieldParameter(name=key, value=UnitValue(field / peak, unit)))
+        fieldmap.read = True
+        return fieldmap.write_field_file(code="hdf5"), peak
 
     def _ref(self, key: str, name: str) -> float:
         """``key`` of the reference particle, which ``name`` needs."""
@@ -258,6 +302,27 @@ class ImpactXLatticeImporter(LatticeImporter):
                 "field_amplitude": d["V"] * ref["mass"] / abs(ref["charge"])
             }
             return laura_elements.RFCavity
+        elif kind == "RFCavity":
+            ref = reference(None, self.particle)
+            path, peak = self._field_map(
+                name, d, length, "Ez",
+                field_type="1DElectroDynamic", cavity_type="StandingWave", frequency=d["freq"],
+            )
+            data["cavity"] = {
+                "frequency": d["freq"], "phase": -d["phase"], "structure_type": "StandingWave",
+            }
+            data["simulation"] = {
+                "field_amplitude": d["escale"] * peak * ref["mass"] / abs(ref["charge"]),
+                "field_definition": path,
+            }
+            return laura_elements.RFCavity
+        elif kind == "SoftSolenoid":
+            path, peak = self._field_map(name, d, length, "Bz", field_type="1DMagnetoStatic")
+            bscale = d["bscale"] if d.get("unit") in (1, "T-m") else d["bscale"] * self._ref("brho", name)
+            # a field map's peak [T], as ASTRA's MaxB
+            data["magnetic"] = {"length": length, "field_amplitude": bscale * peak}
+            data["simulation"] = {"field_definition": path}
+            return laura_elements.Solenoid
         elif kind == "NonlinearLens":
             data["magnetic"] = {
                 "length": length,

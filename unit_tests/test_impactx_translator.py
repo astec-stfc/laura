@@ -416,10 +416,8 @@ def field_map_cavity(
     )
 
 
-def test_a_field_map_solenoid_tracks_as_its_hard_edge_equivalent(tmp_path):
-    """With ``field_maps`` an on-axis map is a ``SoftSolenoid``, whose fringes
-    turn an electron as the hard edge of the same field integral does."""
-    length, w = 0.5, 5e-3  # tanh fringes, 3w inside each end: the hard edge is L - 6w long
+def field_map_solenoid(tmp_path, length=0.5, w=5e-3):
+    """A 1 T solenoid whose on-axis map has tanh fringes 3w inside each end."""
     z = np.linspace(0, length, 501)
     field = FieldMap()
     field.filename = str(tmp_path / "solenoid.hdf5")
@@ -428,14 +426,20 @@ def test_a_field_map_solenoid_tracks_as_its_hard_edge_equivalent(tmp_path):
     bz = 0.5 * (np.tanh((z - 3 * w) / w) - np.tanh((z - length + 3 * w) / w))
     field.Bz = FieldParameter(name="Bz", value=UnitValue(bz, "T"))
     field.read = True
-    s = Solenoid(
+    return Solenoid(
         name="s1",
         machine_area="S",
         physical={"middle": {"z": length / 2}, "length": length},
         magnetic={"length": length, "field_amplitude": 1.0},
         simulation={"field_definition": field.write_field_file(code="hdf5")},
     )
-    (d,) = translator(s).to_impactx(energy=E * 1e6, field_maps=True)
+
+
+def test_a_field_map_solenoid_tracks_as_its_hard_edge_equivalent(tmp_path):
+    """With ``field_maps`` an on-axis map is a ``SoftSolenoid``, whose fringes
+    turn an electron as the hard edge of the same field integral does."""
+    length, w = 0.5, 5e-3  # the hard edge is L - 6w long
+    (d,) = translator(field_map_solenoid(tmp_path, length, w)).to_impactx(energy=E * 1e6, field_maps=True)
     assert d["type"] == "SoftSolenoid"
     hard = [
         {"type": "Drift", "name": "a", "ds": 3 * w},

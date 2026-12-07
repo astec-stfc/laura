@@ -21,7 +21,14 @@ from laura.models.element import (
 from laura.translator import ImpactXLatticeImporter
 from laura.translator.converters.section import SectionLatticeTranslator
 from unit_tests.helpers import quiet
-from unit_tests.test_impactx_translator import LINE, bend, impactx_track, section
+from unit_tests.test_impactx_translator import (
+    LINE,
+    bend,
+    field_map_cavity,
+    field_map_solenoid,
+    impactx_track,
+    section,
+)
 
 E = 250e6  # total energy [eV]
 
@@ -120,6 +127,29 @@ def test_export_reads_back_to_the_same_export(model):
         for key, value in before.items():  # pytest>=9.1 approx rejects nested lists in a dict
             value = np.asarray(value) if isinstance(value, list) else value
             assert after[key] == pytest.approx(value, abs=1e-12), (before["name"], key)
+
+
+@pytest.mark.parametrize("make", [field_map_cavity, field_map_solenoid])
+@pytest.mark.parametrize("coefficients", [False, True], ids=["laura", "impactx"])
+def test_a_field_map_reads_back_to_the_same_tracking(make, coefficients, tmp_path):
+    """A field-map ``RFCavity`` or ``SoftSolenoid`` reads back to a field map
+    in ``field_directory`` that ImpactX tracks the same: from LAURA's export, or
+    from the Fourier coefficients alone that ImpactX keeps of it."""
+    pytest.importorskip("impactx")
+    from laura.translator.conversion_rules.codes.impactx_conversion import lattice
+
+    with quiet():
+        dicts = section(make(tmp_path)).to_impactx(energy=E, field_maps=True)
+    if coefficients:
+        dicts = lattice(dicts).to_dicts()
+        assert "field_on_axis" not in dicts[0]
+    with quiet():
+        line = imported(dicts, name="line", energy=E, field_directory=str(tmp_path / "import"))
+        again = line.to_impactx(energy=E, field_maps=True)
+    assert [d["type"] for d in again] == [d["type"] for d in dicts]
+    assert (tmp_path / "import" / f"{dicts[0]['name']}_field.impactx.hdf5").exists()
+    start = [[1e-3, 0, -1e-3, 0, 0, 0], [0, 1e-4, 0, 0, 1e-3, 0]]
+    np.testing.assert_allclose(impactx_track(again, start), impactx_track(dicts, start), rtol=1e-8, atol=1e-12)
 
 
 def test_a_gradient_bend_keeps_its_cartesian_sextupole():
