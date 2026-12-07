@@ -74,7 +74,7 @@ from .codes.slipstream import SlipstreamElement
 from .codes.gpt import GptCcs, GptDtMinT, GptZMinMax
 from .converter import translate_elements
 from .diagnostic import DiagnosticTranslator
-from .magnet import MagnetTranslator, SolenoidTranslator
+from .magnet import MagnetTranslator, SolenoidTranslator, ocelot_field_map_solenoid
 from .matrix import MatrixTransformTranslator, madx_gamma
 from .wake import WakefieldTranslator
 
@@ -1345,7 +1345,7 @@ class SectionLatticeTranslator(SectionLattice):
                 )
         return string
 
-    def to_ocelot(self, save=False, Brho: float = 0.0) -> "MagneticLattice":
+    def to_ocelot(self, save=False, Brho: float = 0.0, field_maps: bool = False) -> "MagneticLattice":
         """
         Create an Ocelot-compatible magnetic lattice object based on the lattice information.
 
@@ -1356,6 +1356,10 @@ class SectionLatticeTranslator(SectionLattice):
         Brho: float
             Rigidity ``p / q`` [T*m], negative for electrons, to normalise
             solenoid strengths.
+        field_maps: bool
+            Track a solenoid with an on-axis field map through it (Ocelot >= 26);
+            see :meth:`~laura.translator.converters.magnet.SolenoidTranslator._ocelot_field_map`.
+            A saved lattice file holds its hard-edge equivalent.
 
         Returns
         -------
@@ -1367,10 +1371,11 @@ class SectionLatticeTranslator(SectionLattice):
         from ocelot.cpbd.elements import Matrix as OcelotMatrix
         from ocelot.cpbd.elements import Octupole, Undulator
         from ocelot.cpbd.magnetic_lattice import MagneticLattice
+        from ocelot.cpbd.transformations import runge_kutta
         from ocelot.cpbd.transformations.kick import KickTM
-        from ocelot.cpbd.transformations.runge_kutta import RungeKuttaTM
         from ocelot.cpbd.transformations.second_order import SecondTM
 
+        RungeKutta = getattr(runge_kutta, "RungeKuttaOcelotTM", runge_kutta.RungeKuttaTM)
         self._check_elements_supported("ocelot")
 
         elem_dict = self._translate(self.create_drifts().values())
@@ -1382,14 +1387,16 @@ class SectionLatticeTranslator(SectionLattice):
         method = {
             "global": SecondTM,
             Octupole: KickTM,
-            Undulator: SecondTM if helical else RungeKuttaTM,
+            Undulator: SecondTM if helical else RungeKutta,
         }
+        if field_maps and ocelot_field_map_solenoid() is not None:
+            method[ocelot_field_map_solenoid()] = RungeKutta
         elements = []
 
         symbolic = not self.resolve_functional
         for d in elem_dict.values():
             obj = (
-                d.to_ocelot(Brho=Brho)
+                d.to_ocelot(Brho=Brho, field_maps=field_maps)
                 if isinstance(d, SolenoidTranslator)
                 else d.to_ocelot()
             )
@@ -1764,10 +1771,13 @@ class SectionLatticeTranslator(SectionLattice):
         Segment
             A Cheetah `Segment` object.
         """
+        import cheetah
         from cheetah import Segment
 
         self._check_elements_supported("cheetah")
         self._warn_dropped_wakes("Cheetah")
+        if self.cheetah_patches and not hasattr(cheetah, "Patch"):
+            warn("cheetah_patches needs Cheetah >= 0.8.5, which has Patch; the layout's steps and turns are left out.")
 
         elem_dict = self._translate(self.create_drifts().values())
         self._apply_tw_focusing(elem_dict)

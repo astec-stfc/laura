@@ -1,5 +1,6 @@
 import re
 from copy import deepcopy
+from functools import cache
 from typing import ClassVar, Dict, Optional, Union
 from warnings import warn
 
@@ -1089,6 +1090,22 @@ class DecapoleTranslator(MagnetTranslator):
         return string + ";\n"
 
 
+@cache
+def ocelot_field_map_solenoid() -> type | None:
+    """
+    A ``Solenoid`` that :meth:`SectionLatticeTranslator.to_ocelot` has tracked by
+    ``RungeKuttaOcelotTM`` through its ``mag_field``, as an Ocelot lattice picks a map
+    per element class; None before Ocelot 26, which has neither.
+    """
+    from ocelot.cpbd.elements import Solenoid
+    from ocelot.cpbd.transformations import runge_kutta
+
+    if not hasattr(runge_kutta, "RungeKuttaOcelotTM"):
+        return None
+    # named so a saved lattice file writes it as the hard-edge Solenoid it holds
+    return type("Solenoid", (Solenoid,), {"__doc__": "A Solenoid tracked through its mag_field."})
+
+
 class SolenoidTranslator(BaseElementTranslator):
     """
     Translator class for converting a :class:`~laura.models.element.Solenoid` element instance into a string or
@@ -1155,20 +1172,18 @@ class SolenoidTranslator(BaseElementTranslator):
         pieces = self._xsuite_field_map() if field_maps else None
         return pieces or super().to_xsuite(beam_length)
 
-    def _xsuite_field_map(self) -> list | None:
+    def _on_axis_map(self, code: str) -> tuple | None:
         """
-        The on-axis field map (``simulation.field_definition``, ``1DMagnetoStatic``) as one
-        ``xt.SplineBoris`` (xtrack >= 0.106) per map interval, which Xsuite expands off axis,
-        fringes included. Scaled to ``field_amplitude`` at its peak and placed from the field
-        reference position. None without such a map.
+        ``(z, bz)``: the on-axis field map (``simulation.field_definition``,
+        ``1DMagnetoStatic``) placed from the field reference position, z from the
+        element's entrance, and scaled to ``field_amplitude`` [T] at its peak. What
+        runs past the element is warned of, as ``code`` cuts it off. None without one.
         """
-        import xtrack as xt
-
         self.start_write()
         field = self.simulation.field_definition
         field_type = getattr(field, "field_type", None)
         field_type = field_type.decode() if isinstance(field_type, bytes) else field_type
-        if field_type != "1DMagnetoStatic" or not hasattr(xt, "SplineBoris"):
+        if field_type != "1DMagnetoStatic":
             return None
         length = self.physical.length
         offset = self.get_field_reference_position()[2] - np.asarray(self.physical.start.array)[2]
@@ -1178,9 +1193,24 @@ class SolenoidTranslator(BaseElementTranslator):
         outside = (z < -1e-9) | (z > length + 1e-9)
         if np.abs(bz[outside]).max(initial=0.0) > 0.01 * np.abs(bz).max():
             warn(
-                f"{self.name}: its field map runs past the element, which Xsuite cuts off; "
+                f"{self.name}: its field map runs past the element, which {code} cuts off; "
                 "lengthen the element to cover the map."
             )
+        return z, bz
+
+    def _xsuite_field_map(self) -> list | None:
+        """
+        :meth:`_on_axis_map` as one ``xt.SplineBoris`` (xtrack >= 0.106) per map
+        interval, which Xsuite expands off axis, fringes included. None without a map.
+        """
+        import xtrack as xt
+
+        placed = self._on_axis_map("Xsuite") if hasattr(xt, "SplineBoris") else None
+        if placed is None:
+            return None
+        z, bz = placed
+        length = self.physical.length
+        outside = (z < -1e-9) | (z > length + 1e-9)
         knots = np.unique(np.concatenate(([0.0, length], z[~outside])))
         values = np.interp(knots, z, bz, left=0.0, right=0.0)
         slopes = np.gradient(values, knots)
@@ -1216,13 +1246,46 @@ class SolenoidTranslator(BaseElementTranslator):
         length = self.magnetic.length or 1.0
         return self.resolve(self.magnetic.ks) / (length * 2 * self.Brho)
 
-    def to_ocelot(self, Brho: float = 0.0) -> object:
+    def to_ocelot(self, Brho: float = 0.0, field_maps: bool = False) -> object:
+        """A hard-edge ``Solenoid``, or with ``field_maps`` one tracked through its field map
+        (:meth:`_ocelot_field_map`)."""
         self.Brho = Brho or self.Brho
         self._check_rigidity("OCELOT")
         obj = super().to_ocelot()
         if self.Brho:
             obj.k = self._half_ks()
-        return obj
+        return (self._ocelot_field_map(obj) if field_maps else None) or obj
+
+    def _ocelot_field_map(self, hard_edge) -> object | None:
+        """
+        ``hard_edge`` as an :func:`ocelot_field_map_solenoid`, tracked by Runge-Kutta
+        through :meth:`_on_axis_map` expanded off axis to first order, ``B_r = -r Bz' / 2``,
+        fringes included. Its ``k`` stays the hard edge's, for Ocelot's linear optics.
+        None without a map, or before Ocelot 26 (warned).
+        """
+        placed = self._on_axis_map("OCELOT")
+        if placed is None:
+            return None
+        cls = ocelot_field_map_solenoid()
+        if cls is None:
+            warn(f"{self.name}: Ocelot before 26 cannot track a field map; written as a hard edge.")
+            return None
+        from scipy.interpolate import CubicSpline
+
+        z, bz = placed
+        spline = CubicSpline(z, bz * (np.sign(self.Brho) or 1.0))
+        slope = spline.derivative()
+        dx, dy = self.dx, self.dy  # Runge-Kutta sees the offset only in the field
+
+        def mag_field(x, y, s):
+            inside = (s >= z[0]) & (s <= z[-1])
+            radial = -0.5 * np.where(inside, slope(s), 0.0)
+            return radial * (x - dx), radial * (y - dy), np.where(inside, spline(s), 0.0) + 0.0 * x
+
+        length = hard_edge.l
+        # Ocelot gives each physics-process slice as many; scale per slice if slow
+        steps = max(200, int(np.ceil(length / 2.5e-4)))
+        return cls(l=length, k=hard_edge.k, eid=hard_edge.id, mag_field=mag_field, npoints=steps)
 
     def to_cheetah(self, Brho: float = 0.0) -> object:
         from torch import float64, tensor
