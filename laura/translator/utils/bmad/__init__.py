@@ -15,6 +15,7 @@ from .geometry import (
     bmad_beginning_datum,
     bmad_leading_drift,
     bmad_patch,
+    bmad_patch_values,
     bmad_survey_frame,
 )
 from .names import (
@@ -41,6 +42,7 @@ __all__ = [
     "bmad_leading_drift",
     "bmad_misalignment",
     "bmad_patch",
+    "bmad_patch_values",
     "bmad_safe_names",
     "bmad_survey_frame",
     "is_flat_roll",
