@@ -53,7 +53,7 @@ xsuite = [
 ]
 
 ocelot = [
-    "ocelot-desy>=25.06.0",
+    "ocelot-collab>=26.6.1",  # ocelot-desy stopped at 25.06; same `ocelot` module
 ]
 
 cheetah = [

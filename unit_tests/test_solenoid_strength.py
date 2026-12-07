@@ -266,13 +266,10 @@ def mapped_solenoid(tmp_path):
 
 
 def test_ocelot_tracks_a_field_map_solenoid_as_its_hard_edge_equivalent(tmp_path):
-    """With ``field_maps`` (Ocelot >= 26) the map is tracked by Runge-Kutta, whose
-    fringes turn an electron as the hard edge of the same field integral does."""
+    """With ``field_maps`` the map is tracked by Runge-Kutta, whose fringes turn an
+    electron as the hard edge of the same field integral does."""
     pytest.importorskip("ocelot")
     from laura.translator.converters.magnet import ocelot_field_map_solenoid
-
-    if ocelot_field_map_solenoid() is None:
-        pytest.skip("Ocelot before 26 has no mag_field")
     from ocelot.cpbd.beam import ParticleArray
     from ocelot.cpbd.elements import Drift, Solenoid as OcelotSolenoid
     from ocelot.cpbd.magnetic_lattice import MagneticLattice

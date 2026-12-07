@@ -1357,7 +1357,7 @@ class SectionLatticeTranslator(SectionLattice):
             Rigidity ``p / q`` [T*m], negative for electrons, to normalise
             solenoid strengths.
         field_maps: bool
-            Track a solenoid with an on-axis field map through it (Ocelot >= 26);
+            Track a solenoid with an on-axis field map through it;
             see :meth:`~laura.translator.converters.magnet.SolenoidTranslator._ocelot_field_map`.
             A saved lattice file holds its hard-edge equivalent.
 
@@ -1371,11 +1371,10 @@ class SectionLatticeTranslator(SectionLattice):
         from ocelot.cpbd.elements import Matrix as OcelotMatrix
         from ocelot.cpbd.elements import Octupole, Undulator
         from ocelot.cpbd.magnetic_lattice import MagneticLattice
-        from ocelot.cpbd.transformations import runge_kutta
         from ocelot.cpbd.transformations.kick import KickTM
+        from ocelot.cpbd.transformations.runge_kutta import RungeKuttaOcelotTM as RungeKutta
         from ocelot.cpbd.transformations.second_order import SecondTM
 
-        RungeKutta = getattr(runge_kutta, "RungeKuttaOcelotTM", runge_kutta.RungeKuttaTM)
         self._check_elements_supported("ocelot")
 
         elem_dict = self._translate(self.create_drifts().values())
@@ -1389,7 +1388,7 @@ class SectionLatticeTranslator(SectionLattice):
             Octupole: KickTM,
             Undulator: SecondTM if helical else RungeKutta,
         }
-        if field_maps and ocelot_field_map_solenoid() is not None:
+        if field_maps:
             method[ocelot_field_map_solenoid()] = RungeKutta
         elements = []
 

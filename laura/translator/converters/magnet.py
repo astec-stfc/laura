@@ -1091,17 +1091,14 @@ class DecapoleTranslator(MagnetTranslator):
 
 
 @cache
-def ocelot_field_map_solenoid() -> type | None:
+def ocelot_field_map_solenoid() -> type:
     """
     A ``Solenoid`` that :meth:`SectionLatticeTranslator.to_ocelot` has tracked by
     ``RungeKuttaOcelotTM`` through its ``mag_field``, as an Ocelot lattice picks a map
-    per element class; None before Ocelot 26, which has neither.
+    per element class.
     """
     from ocelot.cpbd.elements import Solenoid
-    from ocelot.cpbd.transformations import runge_kutta
 
-    if not hasattr(runge_kutta, "RungeKuttaOcelotTM"):
-        return None
     # named so a saved lattice file writes it as the hard-edge Solenoid it holds
     return type("Solenoid", (Solenoid,), {"__doc__": "A Solenoid tracked through its mag_field."})
 
@@ -1261,14 +1258,10 @@ class SolenoidTranslator(BaseElementTranslator):
         ``hard_edge`` as an :func:`ocelot_field_map_solenoid`, tracked by Runge-Kutta
         through :meth:`_on_axis_map` expanded off axis to first order, ``B_r = -r Bz' / 2``,
         fringes included. Its ``k`` stays the hard edge's, for Ocelot's linear optics.
-        None without a map, or before Ocelot 26 (warned).
+        None without a map.
         """
         placed = self._on_axis_map("OCELOT")
         if placed is None:
-            return None
-        cls = ocelot_field_map_solenoid()
-        if cls is None:
-            warn(f"{self.name}: Ocelot before 26 cannot track a field map; written as a hard edge.")
             return None
         from scipy.interpolate import CubicSpline
 
@@ -1285,7 +1278,9 @@ class SolenoidTranslator(BaseElementTranslator):
         length = hard_edge.l
         # Ocelot gives each physics-process slice as many; scale per slice if slow
         steps = max(200, int(np.ceil(length / 2.5e-4)))
-        return cls(l=length, k=hard_edge.k, eid=hard_edge.id, mag_field=mag_field, npoints=steps)
+        return ocelot_field_map_solenoid()(
+            l=length, k=hard_edge.k, eid=hard_edge.id, mag_field=mag_field, npoints=steps
+        )
 
     def to_cheetah(self, Brho: float = 0.0) -> object:
         from torch import float64, tensor
