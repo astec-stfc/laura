@@ -94,7 +94,7 @@ def test_xsuite_standing_wave_focuses_as_cheetah(structure_type, tw_focusing):
 
 def test_xsuite_cavity_gives_the_reference_its_written_gain():
     """The reference momentum rises either side of the cavity, so the beam's slip
-    through it averages to zero, and a ZetaShift clears the rest. All of it ahead
+    through it averages to zero, and a TimeDelay clears the rest. All of it ahead
     let a 10 MeV beam slip behind the reference and gain 0.5% too much."""
     E0 = 10e6
     ref = xt.Particles(p0c=[np.sqrt(E0**2 - ME**2)], mass0=ME, q0=-1)

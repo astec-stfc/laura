@@ -285,7 +285,7 @@ class XsuiteLatticeImporter(LatticeImporter):
         )
         definitions.update(
             {
-                name: float(self.line.varval[name])
+                name: float(self.line.vars.val[name])
                 for name in names
                 if name not in {"t_turn_s", "__vary_default"}
             }
@@ -601,8 +601,8 @@ class XsuiteLatticeImporter(LatticeImporter):
                     "phase": self._rf_phase(element_name, native),
                     "knl": [float(value) for value in native.knl],
                     "ksl": [float(value) for value in native.ksl],
-                    "pnl": [float(value) for value in native.pn],
-                    "psl": [float(value) for value in native.ps],
+                    "pnl": [float(v) for v in np.degrees(native.phase_n) + native.pn],
+                    "psl": [float(v) for v in np.degrees(native.phase_s) + native.ps],
                 }
             }
         if native_type == "BeamBeamBiGaussian2D":

@@ -59,7 +59,7 @@ xsuite_conversion_rules_reverse = {
 
 xsuite_conversion_rules = {
     "Dipole": Bend_xs,
-    "Solenoid": Solenoid_xs,
+    "Solenoid": UniformSolenoid_xs,
     "Quadrupole": Quadrupole_xs,
     "Sextupole": Sextupole_xs,
     "Octupole": Octupole_xs,

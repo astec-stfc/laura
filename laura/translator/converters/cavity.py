@@ -807,7 +807,7 @@ class RFCavityTranslator(BaseElementTranslator):
 
         The reference momentum is raised in two steps, either side of the
         cavity, so that through it the beam's slip behind the reference,
-        averaged over the kicks, is zero; a ``ZetaShift`` then takes off what
+        averaged over the kicks, is zero; a ``TimeDelay`` then takes off what
         is left at the exit. The steps only
         rescale ``px``, so the transverse map is unchanged.
 
@@ -858,7 +858,7 @@ class RFCavityTranslator(BaseElementTranslator):
             taylor_map(np.linalg.inv(exit @ body) @ target),
             xt.ReferenceEnergyIncrease(Delta_p0c=mean - p0c),
             xt.ReferenceEnergyIncrease(Delta_p0c=p1 - mean),
-            xt.ZetaShift(dzeta=slip),  # zeta -= dzeta
+            xt.TimeDelay(shift_zeta=slip),  # zeta -= shift_zeta
             taylor_map(exit),
             p1,
         )
