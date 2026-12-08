@@ -41,7 +41,7 @@ def test_xsuite_importer_uses_common_s_lifecycle():
             xt.Drift(length=1.0),
             xt.Quadrupole(length=0.5, k1=0.2),
             xt.Bend(length=0.4, angle=0.1),
-            xt.Cavity(voltage=3e6, frequency=4e8, lag=30),
+            xt.Cavity(voltage=3e6, frequency=4e8, phase=np.radians(30)),
             xt.Marker(),
         ],
         element_names=["drift", "quad", "bend", "cavity", "marker"],
@@ -54,7 +54,7 @@ def test_xsuite_importer_uses_common_s_lifecycle():
     assert list(elements) == ["drift", "quad", "bend", "cavity", "marker"]
     assert elements["quad"].magnetic.KnL(1) == pytest.approx(0.1)
     assert elements["bend"].magnetic.KnL(0) == pytest.approx(0.1)
-    # xt.Cavity peaks at lag = 90 deg, LAURA at phase = 0
+    # xt.Cavity peaks at phase = 90 deg, LAURA at phase = 0
     assert elements["cavity"].cavity.phase == pytest.approx(60)
     assert layout.sections["test"].order == list(elements)
     assert elements["quad"].physical.middle.z == pytest.approx(1.25)
@@ -96,6 +96,7 @@ def test_xsuite_environment_json_builds_one_section_per_line(tmp_path):
     assert layout.functional_definitions == {"quad_k1l": pytest.approx(0.3)}
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")  # legacy monitors still import
 def test_xsuite_importer_maps_monitors_and_transverse_limits():
     line = xt.Line(
         elements=[
@@ -349,6 +350,7 @@ def test_multipole_keeps_every_order_not_just_the_one_it_is_named_for():
     assert element.magnetic.multipoles.K1L.skew == pytest.approx(0.4)
 
 
+@pytest.mark.filterwarnings("ignore:`lag`:FutureWarning")  # legacy saved lines still carry lag
 def test_specialised_element_types_are_imported():
     r_matrix = np.eye(6)
     r_matrix[0, 1] = 2.0
