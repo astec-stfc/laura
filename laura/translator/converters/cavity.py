@@ -715,7 +715,7 @@ class RFCavityTranslator(BaseElementTranslator):
         if "phase" in keywords:
             keywords["phase"] = -self.cavity.phase * np.pi / 180
         if "gradient" in keywords:
-            if self.structure_type == "TravellingWave":
+            if self.structure_type == "TravellingWave" and obj.__name__ != "RFX":
                 keywords["gradient"] *= abs(
                     (self.get_cells() + 3.8)
                     * self.cavity.cell_length

@@ -6,6 +6,7 @@ from .wakes import (
     sample_bmad_sr_wake,
     sample_bmad_z_long_wake,
 )
+from .gsl import preload_bmad_gsl
 from .angles import (
     bmad_floor_angles_from_matrix,
     bmad_floor_angles_to_laura,
@@ -51,5 +52,6 @@ __all__ = [
     "bmad_sr_wake_function",
     "sample_bmad_sr_wake",
     "sample_bmad_z_long_wake",
+    "preload_bmad_gsl",
     "BmadBody"
 ]

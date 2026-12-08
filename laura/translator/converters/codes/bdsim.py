@@ -1,8 +1,6 @@
 bdsim_unsupported = [
     "Plasma",
     "ActivePlasmaLens",
-    "CrabCavity",
-    "RFDeflectingCavity",
     "CombinedSolenoidQuadrupole",
     "NonLinearLens",
     "ElectrostaticSeparator",
