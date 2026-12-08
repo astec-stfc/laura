@@ -612,7 +612,7 @@
      - ✓
    * - ``CrabCavity``
      - ``CrabCavity``
-     - --
+     - ``RFX``
      - --
      - --
      - --
@@ -801,7 +801,7 @@
      - ✓
    * - ``RFDeflectingCavity``
      - ``CrabCavity``
-     - --
+     - ``RFX``
      - ``TDCavity``
      - ``TransverseDeflectingCavity``
      - *drift*
