@@ -30,7 +30,7 @@ ERL = [
 ]
 
 
-def elements():
+def elements(phase=0.0):
     built = {
         name: quad(name, length, 1.0, machine_area="A")
         for name, length in (
@@ -44,15 +44,15 @@ def elements():
         name="CAV_01",
         machine_area="A",
         physical={"length": 0.6},
-        cavity={"phase": 0.0, "field_amplitude": 1e7},
+        cavity={"phase": phase, "field_amplitude": 1e7},
     )
     return built
 
 
-def translator(layout, *, multipass=True):
+def translator(layout, *, multipass=True, phase=0.0):
     with quiet():
         model = MachineModel(
-            elements=elements(),
+            elements=elements(phase),
             section={"sections": SECTIONS},
             layout={"layouts": {"ERL": layout}, "default_layout": "ERL"},
         )
@@ -257,6 +257,26 @@ def test_the_per_pass_phase_comes_back_as_an_override(imported):
 def test_pass_one_carries_no_overrides(imported):
     first = next(entry for entry in imported.passes if entry.number == 1)
     assert first.overrides == {}
+
+
+def test_a_per_pass_phase_is_an_offset_from_pass_one(tmp_path):
+    """Bmad adds phi0_multipass to the lord's phi0 (pass 1's), so the export writes the
+    difference and the import adds it back."""
+    with quiet():
+        lattice = translator(ERL_190, phase=10.0).to_bmad_multipass("electron")
+    assert "CAV_01\\2[phi0_multipass] = -0.5\n" in lattice  # -(190 - 10) / 360
+    layout = _import_layout(tmp_path, f"beginning[e_tot] = 10e6\n{lattice}", "ERL")
+    second = next(entry for entry in layout.passes if entry.number == 2)
+    assert second.overrides["CAV_01"]["cavity.phase"] == pytest.approx(190.0)
+
+
+ERL_190 = [
+    "INJECTOR",
+    {"LINAC": {"multipass": 1}},
+    "ARC",
+    {"LINAC": {"multipass": 2, "overrides": {"CAV_01": {"cavity.phase": 190}}}},
+    "DUMP",
+]
 
 
 def test_reference_energy_is_not_read_back_as_momentum(imported):

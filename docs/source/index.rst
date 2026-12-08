@@ -76,14 +76,27 @@ works out of the box. Support for individual target codes is pulled in through e
 Documentation
 -------------
 
+The documentation is in two parts. **The LAURA model** covers how a machine is described:
+the schema, elements, sections, layouts and models, and reading and writing lattices.
+**Translating to simulation codes** covers turning that description into input for a
+tracking code, and running it.
+
 .. toctree::
    :maxdepth: 2
+   :caption: The LAURA model
 
+   GettingStarted
    Schema
    Architecture/index
-   Translator
    Interfaces
    Examples
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Translating to simulation codes
+
+   Translator
+   Translator/Fields
 
 
 Participation

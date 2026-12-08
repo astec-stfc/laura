@@ -48,6 +48,12 @@ jobs:
       - name: Install
         run: pip install -e ".[full,test]"
 
+      # JFEL, for the examples in examples/translators (test_translator_examples.py).
+      # A git URL, as laura-lattices is not on PyPI and PyPI refuses packages
+      # whose own dependencies are git URLs, so it cannot go in pyproject.
+      - name: Install laura-lattices
+        run: pip install "laura-lattices @ git+https://github.com/astec-stfc/laura-lattices@v0.1.4"
+
       # -m "" overrides the `not slow` deselection in pyproject's addopts. Without
       # it CI inherits the local default and test_sql_exporter.py runs nowhere.
       - name: Run tests
