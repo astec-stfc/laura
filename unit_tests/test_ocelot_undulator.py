@@ -18,6 +18,8 @@ def test_the_reference_leaves_an_undulator_on_axis():
     from ocelot.cpbd.track import track
     from ocelot.cpbd.transformations import runge_kutta
 
+    if not hasattr(runge_kutta, "RungeKuttaOcelotTM"):
+        pytest.skip("Ocelot before 26 has only RungeKuttaTM")
     wiggler = Wiggler(name="W1", machine_area="S", physical={"middle": {"z": 0.75}, "length": 1.5})
     wiggler.magnetic.length = 1.5
     wiggler.magnetic.peak_magnetic_field = 0.7
