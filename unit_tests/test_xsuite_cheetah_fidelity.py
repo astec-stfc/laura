@@ -36,7 +36,7 @@ def _xsuite_matrices(section, E0):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         line = section.to_xsuite(beam_length=1, particle_ref=ref, save=False)
-    assert line.element_names == ["C_entrance", "C_p0c", "C", "C_exit"]
+    assert line.element_names == ["C_entrance", "C_p0c", "C", "C_p0c_exit", "C_zeta", "C_exit"]
     line.build_tracker()
     line.freeze_longitudinal(False)
     line.freeze_energy(state=False, force=True)
@@ -55,7 +55,7 @@ def test_xsuite_cavity_focuses_as_chambers_hard_edges():
     was 20-25% off; it now matches the hard-edge (Chambers) matrix in both planes."""
     E0 = 100e6
     line, Mx, My = _xsuite_matrices(_section([_cavity()]), E0)
-    gain = line["C_p0c"].Delta_p0c
+    gain = line["C_p0c"].Delta_p0c + line["C_p0c_exit"].Delta_p0c
     g_i, L = E0 / ME, 3.0
     gp = gain / ME / L
     g_f = g_i + gp * L
@@ -90,6 +90,25 @@ def test_xsuite_standing_wave_focuses_as_cheetah(structure_type, tw_focusing):
     R = R.squeeze().numpy()[:2, :2]
     assert Mx == pytest.approx(R, rel=1e-3, abs=1e-4)
     assert My == pytest.approx(R, rel=1e-3, abs=1e-4)
+
+
+def test_xsuite_cavity_gives_the_reference_its_written_gain():
+    """The reference momentum rises either side of the cavity, so the beam's slip
+    through it averages to zero, and a ZetaShift clears the rest. All of it ahead
+    let a 10 MeV beam slip behind the reference and gain 0.5% too much."""
+    E0 = 10e6
+    ref = xt.Particles(p0c=[np.sqrt(E0**2 - ME**2)], mass0=ME, q0=-1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        line = _section([_cavity()]).to_xsuite(beam_length=1, particle_ref=ref, save=False)
+    line.build_tracker()
+    line.freeze_energy(state=False, force=True)
+    p = line.build_particles(x=[0.0])
+    line.track(p)
+    gain = np.hypot(p.p0c[0] * (1 + p.delta[0]), ME) - E0
+    written = line["C"].voltage * np.sin(line["C"].phase)
+    assert gain == pytest.approx(written, rel=1e-4)
+    assert abs(p.zeta[0]) < 1e-6  # leaves on time for the next cavity
 
 
 def test_xsuite_cavity_without_reference_warns_and_has_no_edges():

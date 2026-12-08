@@ -1,0 +1,49 @@
+/* Wide tables (class "sticky-table", e.g. the element-support matrix): keep
+   the first column and the header row in view while the table scrolls, and
+   let cells wrap instead of the theme's one-line cells. */
+
+.wy-table-responsive:has(table.sticky-table) {
+    max-height: 80vh;
+    overflow: auto;
+}
+
+.wy-table-responsive table.sticky-table td,
+.wy-table-responsive table.sticky-table th {
+    white-space: normal;
+    min-width: 6em;
+    vertical-align: middle;
+    padding: 6px 10px;
+}
+
+.wy-table-responsive table.sticky-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #fff;
+}
+
+.wy-table-responsive table.sticky-table tbody tr > :first-child,
+.wy-table-responsive table.sticky-table thead tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #fff;
+    white-space: nowrap;  /* element names on one line, the column as wide as the longest */
+    text-align: left;
+    box-shadow: 2px 0 2px -1px rgba(0, 0, 0, 0.15);
+}
+
+/* the theme's 24px paragraph margin made every row tall and top-heavy */
+.wy-table-responsive table.sticky-table p {
+    margin: 0;
+}
+
+/* the corner cell sits above both */
+.wy-table-responsive table.sticky-table thead tr > :first-child {
+    z-index: 3;
+}
+
+/* keep the theme's row striping on the fixed column */
+.wy-table-responsive table.sticky-table tbody tr:nth-child(odd) > :first-child {
+    background: #f3f6f6;
+}

@@ -2,6 +2,8 @@
 
 **LAURA** is a Python package for describing, simulating, and controlling particle accelerator lattices. It provides a standardized, extensible data model for elements, sections, layouts, and full machine models.
 
+📖 **Documentation:** [laura-accelerator.readthedocs.io](https://laura-accelerator.readthedocs.io/en/latest/)
+
 ---
 
 ## Architecture Overview
