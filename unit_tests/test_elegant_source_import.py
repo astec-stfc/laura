@@ -126,18 +126,18 @@ def _bend_integration(importer):
 
 
 @_needs_elegant
-def test_bends_keep_elegants_defaults(tmp_path):
-    """The round trip is faithful: a bend left at EDGE_ORDER = 1 and
-    N_SLICES = 4 exports that way, not with LAURA's uniform treatment."""
+def test_bends_keep_elegants_edges_and_stated_slices(tmp_path):
+    """A bend keeps ELEGANT's EDGE_ORDER = 1, and the N_SLICES its lattice states.
+    ELEGANT's default slice count is not something the lattice asked for, so an
+    unstated one is left to LAURA's kick count, which scales with the bend."""
     importer = _lte(tmp_path, _DEFAULT_AND_STATED_BENDS)
 
     assert _bend_integration(importer) == {
         "B1.1": (1, 4), "B2": (1, 20), "B1.2": (1, 4)
     }
-    bend = next(
-        element for element in _layout_elements(importer) if element.name == "B1.1"
-    )
-    assert "n_kicks" in bend.simulation.model_fields_set
+    bends = {element.name: element for element in _layout_elements(importer)}
+    assert "n_kicks" not in bends["B1.1"].simulation.model_fields_set
+    assert "n_kicks" in bends["B2"].simulation.model_fields_set
 
 
 @_needs_elegant

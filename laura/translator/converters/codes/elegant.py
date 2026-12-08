@@ -373,7 +373,7 @@ class ElegantLatticeImporter(LatticeImporter):
                 if self.uniform_integration and "edge_order" not in stated:
                     simulation.pop("edge_order", None)
                 # ELEGANT's own default (1 slice) is not something the lattice asked for
-                if self.uniform_integration and not {"n_slices", "n_kicks"} & set(stated):
+                if not {"n_slices", "n_kicks"} & set(stated):  # stated is {} for a name not in the source
                     simulation.pop("n_slices", None)
             if "n_slices" in simulation:
                 simulation.setdefault("n_kicks", simulation["n_slices"])
