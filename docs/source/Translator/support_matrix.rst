@@ -326,7 +326,7 @@
      - ✓
      - --
    * - ``RFDeflectingCavity``
-     - ``rftm110``
+     - ``rfdf``
      - ``crabcavity``
      - ``crab_cavity``
      - --
