@@ -1376,7 +1376,7 @@ class SectionLatticeTranslator(SectionLattice):
         from ocelot.cpbd.transformations.second_order import SecondTM
 
         # RungeKuttaOcelotTM is Ocelot >= 26; SIMBA <= 0.7.2 pins ocelot-desy 25.06
-        RungeKutta = getattr(runge_kutta, "RungeKuttaOcelotTM", runge_kutta.RungeKuttaTM)
+        runge_kutta_tm = getattr(runge_kutta, "RungeKuttaOcelotTM", runge_kutta.RungeKuttaTM)
         self._check_elements_supported("ocelot")
 
         elem_dict = self._translate(self.create_drifts().values())
@@ -1388,10 +1388,10 @@ class SectionLatticeTranslator(SectionLattice):
         method = {
             "global": SecondTM,
             Octupole: KickTM,
-            Undulator: SecondTM if helical else RungeKutta,
+            Undulator: SecondTM if helical else runge_kutta_tm,
         }
         if field_maps and ocelot_field_map_solenoid() is not None:
-            method[ocelot_field_map_solenoid()] = RungeKutta
+            method[ocelot_field_map_solenoid()] = runge_kutta_tm
         elements = []
 
         symbolic = not self.resolve_functional
