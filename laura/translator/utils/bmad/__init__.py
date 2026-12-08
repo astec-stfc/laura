@@ -4,6 +4,7 @@ from .wakes import (
     BMAD_SR_WAKE_SAMPLES,
     bmad_sr_wake_function,
     sample_bmad_sr_wake,
+    sample_bmad_z_long_wake,
 )
 from .angles import (
     bmad_floor_angles_from_matrix,
@@ -49,5 +50,6 @@ __all__ = [
     "BMAD_SR_WAKE_SAMPLES",
     "bmad_sr_wake_function",
     "sample_bmad_sr_wake",
+    "sample_bmad_z_long_wake",
     "BmadBody"
 ]

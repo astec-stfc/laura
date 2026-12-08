@@ -1009,6 +1009,32 @@ def test_the_exported_wake_tracks_the_way_the_modes_it_came_from_do(
     assert from_modes[0] < 0.0
 
 
+def test_a_z_long_wake_comes_back_as_the_wake_that_was_exported(
+    tmp_path, monkeypatch
+):
+    """LAURA writes tabulated wakes as Bmad ``z_long``; reading them back is exact."""
+    from laura.models.element_list import SectionLattice
+
+    element = _wake_model(tmp_path)["C1"]
+    section = SectionLattice(
+        name="L", order=["C1"], elements=[element], geometry="open"
+    )
+    monkeypatch.chdir(tmp_path)
+    exported = _write(
+        tmp_path, _WAKE_HEADER + _to_bmad(section, particle="Electron"), "zl.bmad"
+    )
+    assert "z_long" in (tmp_path / element.simulation.wakefield_definition.filename).read_text()
+
+    before = element.simulation.wakefield_definition
+    after = _elements(exported, position_mode="s")["C1"].simulation.wakefield_definition
+
+    assert after.field_type == "LongitudinalWake"
+    assert after.reference_length == pytest.approx(before.reference_length)
+    assert after.z.value.val == pytest.approx(before.z.value.val, abs=1e-15)
+    # Tao pipes ~10 significant digits
+    assert after.Wz.value.val == pytest.approx(before.Wz.value.val, rel=1e-8)
+
+
 def test_a_wake_on_a_pipe_is_imported_as_a_wakefield(tmp_path):
     """A Bmad drift cannot carry a wake, so LAURA's Wakefield goes out as a pipe."""
     source = _write(
