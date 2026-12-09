@@ -665,9 +665,12 @@ class RFCavityTranslator(BaseElementTranslator):
         """
         Generates a BDSIM object based on the element's properties and type.
 
-        BDSIM's ``rfcavity`` cavity istherefore written as equal-phase slices,
+        BDSIM's ``rfcavity`` field is uniform along the element and phased to
+        its centre, so one cavity many wavelengths long averages its own
+        field away. The cavity is therefore written as equal-phase slices,
         with the gradient raised by one slice's transit-time factor so that
-        the beam gains the full voltage.
+        the beam gains the full voltage. BDSIM's design rigidity leaves that
+        factor out, so it overshoots the gain slightly.
 
         Parameters
         ----------
