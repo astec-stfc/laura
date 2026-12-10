@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from laura.models.element import Solenoid
+from laura.translator.converters.codes.bdsim import use_before_samplers
 from unit_tests import test_ac_dipole_export as ac
 from unit_tests.test_misalignment_export import section, translator
 
@@ -163,6 +164,7 @@ def test_bdsim(tmp_path):
     machine = section(solenoid()).to_bdsim(beam=beam, charge_sign=-1, Brho=BRHO)
     machine.AddSampler("S1")
     machine.Write(str(tmp_path / "lat.gmad"))
+    use_before_samplers(str(tmp_path / "lat.gmad"))
     subprocess.run(
         ["bdsim", "--file=lat.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
         cwd=tmp_path, check=True, capture_output=True,
@@ -239,3 +241,90 @@ def test_xsuite_normalises_a_solenoid_past_a_cavity_to_the_raised_momentum():
     )
     assert p0c > 1.5 * P0C
     assert line["S2"].ks == pytest.approx(B / (-p0c / C), rel=1e-9)
+
+
+W = 5e-3  # tanh fringes, 3W inside each end: the hard edge is L - 6W long
+
+
+def mapped_solenoid(tmp_path):
+    """:func:`solenoid` with an on-axis map of fringes :data:`W` wide."""
+    from laura.translator.utils.fields import FieldMap
+    from laura.translator.utils.fields.field_parameter import FieldParameter
+    from laura.translator.utils.units import UnitValue
+
+    z = np.linspace(0, L, 501)
+    field = FieldMap()
+    field.filename = str(tmp_path / "solenoid.hdf5")
+    field.field_type = "1DMagnetoStatic"
+    field.z = FieldParameter(name="z", value=UnitValue(z, "m"))
+    bz = 0.5 * (np.tanh((z - 3 * W) / W) - np.tanh((z - L + 3 * W) / W))
+    field.Bz = FieldParameter(name="Bz", value=UnitValue(bz, "T"))
+    field.read = True
+    mapped = solenoid()
+    mapped.simulation.field_definition = field.write_field_file(code="hdf5")
+    return mapped
+
+
+def test_ocelot_tracks_a_field_map_solenoid_as_its_hard_edge_equivalent(tmp_path):
+    """With ``field_maps`` the map is tracked by Runge-Kutta, whose fringes turn an
+    electron as the hard edge of the same field integral does."""
+    pytest.importorskip("ocelot")
+    from laura.translator.converters.magnet import ocelot_field_map_solenoid
+
+    if ocelot_field_map_solenoid() is None:
+        pytest.skip("Ocelot before 26 has no mag_field")
+    from ocelot.cpbd.beam import ParticleArray
+    from ocelot.cpbd.elements import Drift, Solenoid as OcelotSolenoid
+    from ocelot.cpbd.magnetic_lattice import MagneticLattice
+    from ocelot.cpbd.navi import Navigator
+    from ocelot.cpbd.track import track as ocelot_track
+    from ocelot.cpbd.transformations.second_order import SecondTM
+
+    def track(lattice):
+        p = ParticleArray(1)
+        p.rparticles[:, 0] = [X0, 0, 0, 0, 0, 0]
+        p.E = np.hypot(P0C, 0.51099895e6) / 1e9
+        ocelot_track(lattice, p, Navigator(lattice), print_progress=False)
+        return p.rparticles[:4, 0].copy()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        lattice = section(mapped_solenoid(tmp_path)).to_ocelot(Brho=BRHO, field_maps=True)
+        (element,) = [e for e in lattice.sequence if e.id == "S1"]
+        assert type(element) is ocelot_field_map_solenoid()
+        hard = MagneticLattice(
+            [Drift(l=3 * W), OcelotSolenoid(l=L - 6 * W, k=K), Drift(l=3 * W)], method={"global": SecondTM}
+        )
+        x, px, y, py = got = track(lattice)
+        assert got == pytest.approx(track(hard), rel=0.02)
+    assert x * py - y * px == pytest.approx(0.0, abs=1e-10)  # Larmor: no angular momentum left
+
+
+def test_xsuite_tracks_a_field_map_solenoid_as_its_hard_edge_equivalent(tmp_path):
+    """With ``field_maps`` an on-axis map becomes SplineBoris pieces, whose fringes
+    turn an electron as the hard edge of the same field integral does."""
+    xt = pytest.importorskip("xtrack")
+    if not hasattr(xt, "SplineBoris"):
+        pytest.skip("xtrack has no SplineBoris")
+    w = W
+    mapped = mapped_solenoid(tmp_path)
+    ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV, q0=-1)
+
+    def track(line):
+        p = line.build_particles(x=[X0])
+        line.track(p)
+        return np.array([p.x[0], p.px[0], p.y[0], p.py[0]])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = section(mapped).to_xsuite(1, particle_ref=ref, save=False)
+        line = section(mapped).to_xsuite(1, particle_ref=ref, save=False, field_maps=True)
+    assert isinstance(plain["S1"], xt.UniformSolenoid)
+    assert isinstance(line["S1"], xt.SplineBoris)
+    hard = xt.Line(elements=[
+        xt.Drift(length=3 * w), xt.UniformSolenoid(length=L - 6 * w, ks=B / BRHO), xt.Drift(length=3 * w),
+    ])
+    hard.particle_ref = ref.copy()
+    x, px, y, py = got = track(line)
+    assert got == pytest.approx(track(hard), rel=0.02)
+    assert x * py - y * px == pytest.approx(0.0, abs=1e-10)  # Larmor: no angular momentum left
