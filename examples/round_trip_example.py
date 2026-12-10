@@ -24,7 +24,7 @@ Run from the repository root, e.g.::
     python examples/round_trip_example.py --lattice lhc.seq --sequence lhcb1
     python examples/round_trip_example.py --lattice leir.seq --sequence leir
 
-Requires ``cpymad``, the real ``elegant`` executable, ``ocelot-desy``, and ``xtrack``.
+Requires ``cpymad``, the real ``elegant`` executable, ``ocelot-collab``, and ``xtrack``.
 """
 
 from __future__ import annotations

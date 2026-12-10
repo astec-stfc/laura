@@ -92,6 +92,17 @@ class PlasmaSimulationElement(_PlasmaSimulationElementBase):
         "laser_envelope_n_radial",
         "laser_envelope_use_phase",
     ]
+    _QS_ATTRS: ClassVar[list[str]] = _GRID_ATTRS + [
+        "r_max_plasma",
+        "particles_per_radial_cell",
+        "ion_motion",
+        "ion_mass",
+        "free_electrons_per_ion",
+        "use_adaptive_grids",
+        "adaptive_grid_n_radial",
+        "adaptive_grid_r_max",
+        "adaptive_grid_r_lim",
+    ]
 
     required_attrs: ClassVar[dict[str, list[str]]] = {
         "common": [
@@ -104,14 +115,14 @@ class PlasmaSimulationElement(_PlasmaSimulationElementBase):
         "simple_blowout": [],
         "focusing_blowout": [],
         "cold_fluid_1d": _GRID_ATTRS,
-        "quasistatic_2d": _GRID_ATTRS + ["r_max_plasma", "particles_per_radial_cell"],
-        "quasistatic_2d_ion": _GRID_ATTRS + ["r_max_plasma", "particles_per_radial_cell"],
+        "quasistatic_2d": _QS_ATTRS,
+        "quasistatic_2d_ion": _QS_ATTRS,
     }
     """Attributes passed to each Wake-T wakefield model, beyond the density,
     which is passed as a function wherever it is not uniform. The parabolic
     channel goes in that function rather than through Wake-T's deprecated
     ``parabolic_coefficient``, so it is applied once and the same way as in
-    FBPIC."""
+    FBPIC. Unset (None) attributes are left out, for Wake-T's defaults."""
 
     @property
     def p_zmin(self) -> float:

@@ -7,7 +7,7 @@ import pytest
 
 xt = pytest.importorskip("xtrack")
 
-from laura.models.element import Dipole, Quadrupole, RFCavity  # noqa: E402
+from laura.models.element import Dipole, Quadrupole, RFCavity, RFDeflectingCavity  # noqa: E402
 from laura.models.element_list import SectionLattice  # noqa: E402
 from laura.translator.converters.section import SectionLatticeTranslator  # noqa: E402
 
@@ -36,7 +36,7 @@ def _xsuite_matrices(section, E0):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         line = section.to_xsuite(beam_length=1, particle_ref=ref, save=False)
-    assert line.element_names == ["C_entrance", "C_p0c", "C", "C_exit"]
+    assert line.element_names == ["C_entrance", "C_p0c", "C", "C_p0c_exit", "C_zeta", "C_exit"]
     line.build_tracker()
     line.freeze_longitudinal(False)
     line.freeze_energy(state=False, force=True)
@@ -55,7 +55,7 @@ def test_xsuite_cavity_focuses_as_chambers_hard_edges():
     was 20-25% off; it now matches the hard-edge (Chambers) matrix in both planes."""
     E0 = 100e6
     line, Mx, My = _xsuite_matrices(_section([_cavity()]), E0)
-    gain = line["C_p0c"].Delta_p0c
+    gain = line["C_p0c"].Delta_p0c + line["C_p0c_exit"].Delta_p0c
     g_i, L = E0 / ME, 3.0
     gp = gain / ME / L
     g_f = g_i + gp * L
@@ -92,6 +92,25 @@ def test_xsuite_standing_wave_focuses_as_cheetah(structure_type, tw_focusing):
     assert My == pytest.approx(R, rel=1e-3, abs=1e-4)
 
 
+def test_xsuite_cavity_gives_the_reference_its_written_gain():
+    """The reference momentum rises either side of the cavity, so the beam's slip
+    through it averages to zero, and a TimeDelay clears the rest. All of it ahead
+    let a 10 MeV beam slip behind the reference and gain 0.5% too much."""
+    E0 = 10e6
+    ref = xt.Particles(p0c=[np.sqrt(E0**2 - ME**2)], mass0=ME, q0=-1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        line = _section([_cavity()]).to_xsuite(beam_length=1, particle_ref=ref, save=False)
+    line.build_tracker()
+    line.freeze_energy(state=False, force=True)
+    p = line.build_particles(x=[0.0])
+    line.track(p)
+    gain = np.hypot(p.p0c[0] * (1 + p.delta[0]), ME) - E0
+    written = line["C"].voltage * np.sin(line["C"].phase)
+    assert gain == pytest.approx(written, rel=1e-4)
+    assert abs(p.zeta[0]) < 1e-6  # leaves on time for the next cavity
+
+
 def test_xsuite_cavity_without_reference_warns_and_has_no_edges():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -113,21 +132,30 @@ def test_xsuite_cavity_that_holds_the_reference_has_no_edges():
 
 @pytest.mark.parametrize("method", [None, "second_order"])
 def test_cheetah_tracking_method_is_written(method):
-    """"auto" writes linear, for choose_cheetah_tracking_method to raise."""
-    pytest.importorskip("cheetah")
+    """"auto" writes linear, for choose_cheetah_tracking_method to raise; a TDC takes
+    drift_kick_drift for second_order, whatever Cheetah's own default (changed in 0.8.5)."""
+    cheetah = pytest.importorskip("cheetah")
     elements = [
         Quadrupole(name="Q", machine_area="S", physical={"length": 0.1, "middle": [0, 0, 0.5]},
                    magnetic={"k1l": 0.1}),
         Dipole(name="B", machine_area="S", physical={"length": 0.2, "middle": [0, 0, 1.0]},
                magnetic={"angle": 0.01}),
+        RFDeflectingCavity(name="T", machine_area="S", physical={"length": 0.5, "middle": [0, 0, 2.0]},
+                           cavity={"frequency": 3e9, "phase": 10.0}, simulation={"field_amplitude": 5e6}),
     ]
     section = _section(elements)
     if method:
         section.cheetah_tracking_method = method
     segment = section.to_cheetah()
     expected = method or "linear"
+    tdc = "drift_kick_drift" if expected == "second_order" else expected
+    if tdc not in cheetah.TransverseDeflectingCavity.supported_tracking_methods:
+        tdc = "drift_kick_drift"  # Cheetah < 0.8.5 has no linear TDC
     methods = {type(e).__name__: e.tracking_method for e in segment.flattened().elements}
-    assert methods == {"Drift": expected, "Quadrupole": expected, "Dipole": expected}
+    assert methods == {
+        "Drift": expected, "Quadrupole": expected, "Dipole": expected,
+        "TransverseDeflectingCavity": tdc,
+    }
 
 
 @pytest.mark.parametrize("sigma_p, expected", [(1e-4, "linear"), (2e-2, "second_order")])

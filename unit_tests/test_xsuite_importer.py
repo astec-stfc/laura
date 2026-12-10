@@ -41,7 +41,7 @@ def test_xsuite_importer_uses_common_s_lifecycle():
             xt.Drift(length=1.0),
             xt.Quadrupole(length=0.5, k1=0.2),
             xt.Bend(length=0.4, angle=0.1),
-            xt.Cavity(voltage=3e6, frequency=4e8, lag=30),
+            xt.Cavity(voltage=3e6, frequency=4e8, phase=np.radians(30)),
             xt.Marker(),
         ],
         element_names=["drift", "quad", "bend", "cavity", "marker"],
@@ -54,7 +54,7 @@ def test_xsuite_importer_uses_common_s_lifecycle():
     assert list(elements) == ["drift", "quad", "bend", "cavity", "marker"]
     assert elements["quad"].magnetic.KnL(1) == pytest.approx(0.1)
     assert elements["bend"].magnetic.KnL(0) == pytest.approx(0.1)
-    # xt.Cavity peaks at lag = 90 deg, LAURA at phase = 0
+    # xt.Cavity peaks at phase = 90 deg, LAURA at phase = 0
     assert elements["cavity"].cavity.phase == pytest.approx(60)
     assert layout.sections["test"].order == list(elements)
     assert elements["quad"].physical.middle.z == pytest.approx(1.25)
@@ -96,6 +96,7 @@ def test_xsuite_environment_json_builds_one_section_per_line(tmp_path):
     assert layout.functional_definitions == {"quad_k1l": pytest.approx(0.3)}
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")  # legacy monitors still import
 def test_xsuite_importer_maps_monitors_and_transverse_limits():
     line = xt.Line(
         elements=[
@@ -349,6 +350,7 @@ def test_multipole_keeps_every_order_not_just_the_one_it_is_named_for():
     assert element.magnetic.multipoles.K1L.skew == pytest.approx(0.4)
 
 
+@pytest.mark.filterwarnings("ignore:`lag`:FutureWarning")  # legacy saved lines still carry lag
 def test_specialised_element_types_are_imported():
     r_matrix = np.eye(6)
     r_matrix[0, 1] = 2.0
@@ -582,13 +584,14 @@ def test_initial_twiss_is_imported_as_twiss_match():
 
 
 def test_bpm_survives_a_round_trip_through_xtrack():
-    """Xtrack has a real BeamPositionMonitor; codes like Ocelot get a generic monitor."""
+    """Xtrack has a real beam-position monitor (BeamStatsMonitor, the deprecated
+    BeamPositionMonitor's successor); codes like Ocelot get a generic monitor."""
     native_type, properties = _to_xsuite(
         BeamPositionMonitor(name="BPM1", machine_area="AREA", physical={"length": 0.0})
     )
     line = xt.Line(elements=[native_type(**properties)], element_names=["BPM1"])
 
-    assert native_type is xt.BeamPositionMonitor
+    assert native_type is getattr(xt, "BeamStatsMonitor", xt.BeamPositionMonitor)
     element = XsuiteLatticeImporter(line=line).create_element_dictionary()["BPM1"]
     assert element.hardware_type == "Beam_Position_Monitor"
 
@@ -654,6 +657,8 @@ def test_sextupole_keeps_elegants_meaning_of_n_kicks():
         ({"n_cells": 9, "cell_length": 0.1}, {}, 27),  # 3 per cell
         ({}, {"n_kicks": 5}, 5),
         ({"n_cells": 9, "cell_length": 0.1}, {"n_kicks": 5}, 5),
+        # CLARA's summary.json dumps n_kicks: 0, which xtrack took as one kick
+        ({"n_cells": 9, "cell_length": 0.1}, {"n_kicks": 0}, 27),
         ({}, {}, None),  # neither: left to xtrack (a single kick)
     ],
 )
@@ -698,3 +703,17 @@ def test_the_section_takes_its_reference_energy_from_particle_ref(p0c):
         assert energy is None
     else:
         assert energy == pytest.approx(np.hypot(p0c, xt.ELECTRON_MASS_EV))
+
+
+def test_a_device_is_imported_as_a_diagnostic():
+    """xtrack's MAD-X loader makes instruments, monitors and collimators Devices; they were skipped."""
+    if not hasattr(xt, "Device"):
+        pytest.skip("xtrack < 0.114.1 has no Device")
+    line = xt.Line(
+        elements=[xt.Drift(length=1.0), xt.Device(length=0.2), xt.Drift(length=1.0)],
+        element_names=["d1", "inst", "d2"],
+    )
+    with pytest.warns(UserWarning, match="Diagnostic"):
+        elements = XsuiteLatticeImporter(line=line).create_element_dictionary()
+    assert elements["inst"].hardware_type == "Diagnostic"
+    assert elements["inst"].physical.length == pytest.approx(0.2)

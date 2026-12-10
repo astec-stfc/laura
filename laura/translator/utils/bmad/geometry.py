@@ -96,15 +96,16 @@ def bmad_survey_frame(element, face: str) -> np.ndarray:
     )
 
 
-def bmad_patch(name: str, previous, following) -> tuple:
-    """Describe the frame change between two neighbours as a Bmad ``patch``.
+def bmad_patch_values(previous, following) -> dict | None:
+    """The frame change between two neighbours, as Bmad ``patch`` parameters
+    (``x_offset``, ``y_offset``, ``z_offset``, ``x_pitch``, ``y_pitch``, ``tilt``),
+    which Cheetah's ``Patch`` takes too.
 
     ``createDrifts()`` fills every gap with a drift whose length is the straight
     line between the two faces, which keeps the distance and throws the
     orientation away.
 
-    Returns the definition line and the name, or ``("", None)`` when a drift
-    already says everything there is to say.
+    Returns None when a drift already says everything there is to say.
     """
     try:
         origin = np.array(previous.physical.end.array, dtype=float)
@@ -112,25 +113,34 @@ def bmad_patch(name: str, previous, following) -> tuple:
         target = np.array(following.physical.start.array, dtype=float)
         rotation = bmad_survey_frame(following, "start")
     except Exception:  # unresolved geometry is not an export failure
-        return "", None
+        return None
     offset = frame.T @ (target - origin)
     relative = frame.T @ rotation
     turned = float(np.abs(relative - np.eye(3)).max()) > _BMAD_PATCH_TOLERANCE
     slipped = max(abs(offset[0]), abs(offset[1])) > _BMAD_PATCH_TOLERANCE
     if not turned and not slipped and offset[2] >= -_BMAD_PATCH_TOLERANCE:
-        return "", None
+        return None
     angles = bmad_floor_angles_from_matrix(relative)
-    values = (
-        ("x_offset", offset[0]),
-        ("y_offset", offset[1]),
-        ("z_offset", offset[2]),
-        ("x_pitch", angles["theta"]),
-        ("y_pitch", angles["phi"]),
-        ("tilt", angles["psi"]),
-    )
+    return {
+        "x_offset": float(offset[0]),
+        "y_offset": float(offset[1]),
+        "z_offset": float(offset[2]),
+        "x_pitch": float(angles["theta"]),
+        "y_pitch": float(angles["phi"]),
+        "tilt": float(angles["psi"]),
+    }
+
+
+def bmad_patch(name: str, previous, following) -> tuple:
+    """Describe the frame change between two neighbours (:func:`bmad_patch_values`) as a Bmad ``patch``.
+
+    Returns the definition line and the name, or ``("", None)`` when a drift
+    already says everything there is to say.
+    """
+    values = bmad_patch_values(previous, following) or {}
     written = ", ".join(
         f"{key} = {value:.16g}"
-        for key, value in values
+        for key, value in values.items()
         if abs(value) > _BMAD_PATCH_TOLERANCE
     )
     if not written:

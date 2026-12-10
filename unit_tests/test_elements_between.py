@@ -63,3 +63,30 @@ def test_a_misspelt_attribute_raises(machine):
         section.elements.lenght
     with pytest.raises(AttributeError, match="lenght"):
         section.lenght
+
+
+# the quads are 0.1 m long: QA1 0.45-0.55, QA2 0.95-1.05, QB1 1.95-2.05
+def test_an_s_range_keeps_an_element_the_cut_runs_through(machine):
+    assert machine.elements_between(0.5, 1.0) == ["QA1", "QA2"]
+    assert machine.elements_between(0.55, 2.05) == ["QA2", "QB1"]
+    assert machine.elements_between("QA2", 1.9) == ["QA2"]
+
+
+def test_an_s_range_with_no_element_raises(machine):
+    with pytest.raises(LatticeError):
+        machine.elements_between(1.1, 1.9)
+
+
+def test_define_section_flattens_copies_across_sections(machine):
+    section = machine.define_section(1.0, 2.0, name="cut")
+    assert (section.name, section.order) == ("cut", ["QA2", "QB1"])
+    assert section["QA2"] is not machine.get_element("QA2")
+    assert section["QB1"].physical.s == pytest.approx(2.0)
+
+
+def test_define_layout_trims_the_sections_and_leaves_the_machine(machine):
+    layout = machine.define_layout(1.0)
+    assert {k: s.order for k, s in layout.sections.items()} == {
+        "A": ["QA2"], "B": ["QB1"],
+    }
+    assert machine.sections["A"].order == ["QA1", "QA2"]
