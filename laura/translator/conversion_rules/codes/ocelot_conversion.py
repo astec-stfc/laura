@@ -20,7 +20,7 @@ try:
     _OCELOT_AVAILABLE = True
 except ImportError as _err:
     raise ImportError(
-        "ocelot-desy is not installed. "
+        "ocelot (ocelot-collab) is not installed. "
         'Install with: pip install "laura-accelerator[ocelot]"'
     ) from _err
 
