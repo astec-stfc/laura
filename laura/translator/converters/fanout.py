@@ -66,8 +66,11 @@ class ContainerTranslator:
         momentum: float | None = None,
         energy: float | None = None,
         particle: str | None = None,
+        field_maps: bool = False,
     ) -> Dict[str, Any]:
-        return self._fan_out("to_ocelot", save=save, **self._momentum(Brho, momentum, energy, particle))
+        return self._fan_out(
+            "to_ocelot", save=save, field_maps=field_maps, **self._momentum(Brho, momentum, energy, particle)
+        )
 
     def to_cheetah(
         self,
@@ -107,6 +110,7 @@ class ContainerTranslator:
         particle_ref: Any = None,
         save: bool = False,
         turns: int = 1,
+        field_maps: bool = False,
     ) -> Dict[str, Any]:
         return self._fan_out(
             "to_xsuite",
@@ -115,6 +119,7 @@ class ContainerTranslator:
             particle_ref=particle_ref,
             save=save,
             turns=turns,
+            field_maps=field_maps,
         )
 
     def to_impactx(
