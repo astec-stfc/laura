@@ -24,9 +24,9 @@ section = machine.define_section("JFEL-S02-SIM-APER-01", "JFEL-S03-SIM-APER-01",
 translator = SectionLatticeTranslator.from_section(section)
 translator.directory = str(output)
 
-# P_Q is only used by dipoles; save writes output/rftrack/S02_L02.py, a script
+# the momentum is only used by dipoles; save writes output/rftrack/S02_L02.rftrack.py, a script
 # that rebuilds the lattice with only RF_Track and numpy
-lattice = translator.to_rftrack(P_Q=P0, save=True)
+lattice = translator.to_rftrack(momentum=P0 * 1e6, save=True)
 
 # a bunch of 1000 electrons: x [mm], x' [mrad], y [mm], y' [mrad], t [mm/c], P [MeV/c]
 rng = np.random.default_rng(1)

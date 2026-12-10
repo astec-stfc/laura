@@ -141,11 +141,11 @@ in the test suite.
 Xsuite
 ------
 
-``to_xsuite(beam_length, env=None, particle_ref=None, save=True, turns=1)`` returns an
+``to_xsuite(beam_length, env=None, particle_ref=None, save=False, turns=1)`` returns an
 ``xtrack.Line``. ``beam_length`` is the number of particles you will track (for monitors).
 Pass ``particle_ref`` whenever the line has cavities: it gives them their edge focusing and
-keeps the beam on phase as the reference momentum rises. ``save`` (on by default at the section
-level) writes the line to ``{directory}/{name}.json``.
+keeps the beam on phase as the reference momentum rises. ``save`` writes the line to
+``{directory}/{name}.xsuite.json``.
 
 .. literalinclude:: ../../../examples/translators/xsuite_example.py
    :language: python
@@ -290,8 +290,9 @@ GDF. GPT translation is less thoroughly tested than the others.
 OPAL
 ----
 
-``to_opal(energy=0, breakstr="")`` returns the OPAL input file, with ``energy`` the reference
-momentum pc at the start [MeV]; it turns ``k1`` into OPAL's gradients. OPAL's file holds its run settings as well as the lattice, so set
+``to_opal(Brho=None, momentum=None, energy=None, particle=None, breakstr="")`` returns the OPAL
+input file; the reference momentum (see :ref:`reference-momentum`) turns ``k1`` into OPAL's
+gradients. OPAL's file holds its run settings as well as the lattice, so set
 ``opal_headers`` first, with all six of ``option``, ``distribution``, ``fieldsolver``, ``beam``,
 ``track`` and ``run`` (a ``KeyError`` names any missing). Unlike the other text codes, elements are
 placed at their absolute positions and OPAL fills the gaps itself. A solenoid needs a field map.
@@ -328,11 +329,14 @@ splits it into two (for a two-stage FEL); ``chicanes`` describes chicanes by the
 RF-Track
 --------
 
-``to_rftrack(P_Q=nan, save=False, sc_nsteps=0)`` returns a ``Lattice``, tracked with a
-``Bunch6d``. ``to_rftrack_volume(P_Q=nan, save=False)`` returns a ``Volume``, tracked with a
+``to_rftrack(save=False, sc_nsteps=0)`` returns a ``Lattice``, tracked with a
+``Bunch6d``. ``to_rftrack_volume(save=False)`` returns a ``Volume``, tracked with a
 ``Bunch6dT``, which RF-Track recommends near the cathode and wherever space charge dominates:
 every element sits at its own position, so overlapping fields (a solenoid around a gun) add up.
-RF-Track is under a CERN licence: install it yourself with ``pip install rf_track``.
+Dipoles take RF-Track's momentum over charge from the reference momentum (see
+:ref:`reference-momentum`); with none given it is left to ``autophase()``, which follows the beam
+through each cavity, so neither falls back on ``reference_energy``. ``P_Q`` [MV/c] still works but
+is deprecated. RF-Track is under a CERN licence: install it yourself with ``pip install rf_track``.
 
 .. literalinclude:: ../../../examples/translators/rftrack_example.py
    :language: python
@@ -342,7 +346,7 @@ RF-Track is under a CERN licence: install it yourself with ``pip install rf_trac
   rather than the voltage the other codes use.
 * ``autophase()`` phases each cavity to the reference particle; :mod:`LAURA`'s phase is then
   applied off crest.
-* ``save=True`` writes ``{directory}/{name}.py``, a script that rebuilds the lattice with only
+* ``save=True`` writes ``{directory}/{name}.rftrack.py``, a script that rebuilds the lattice with only
   ``RF_Track`` and ``numpy``.
 * Correctors are created at zero strength, to be set at run time.
 * A cavity with no field becomes a ``Drift``: RF-Track loses every particle in a zero-field RF

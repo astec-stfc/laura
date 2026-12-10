@@ -60,7 +60,7 @@ def deck_of(lattice):
         "track": OpalTrack(DT=2e-12, MAXSTEPS=1000, LINE="line", ZSTOP=0.0),
         "run": OpalRun(),
     }
-    return section.to_opal(0.0)
+    return section.to_opal(energy=0.0)
 
 
 def edges(deck):

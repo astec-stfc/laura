@@ -176,10 +176,10 @@ def test_a_section_and_a_layout_dump_as_the_machine_does(machine):
         warnings.simplefilter("ignore")
         layout = MachineLayoutTranslator.from_layout(
             next(iter(machine.lattices.values()))
-        ).to_narad(machine.particle, **_UITF)
+        ).to_narad(particle=machine.particle, **_UITF)
         section = SectionLatticeTranslator.from_section(
             next(iter(machine.sections.values()))
-        ).to_narad(machine.particle, **_UITF)
+        ).to_narad(particle=machine.particle, **_UITF)
     for text in (layout, section):  # the fixture is one section
         components = yaml.safe_load(text)["facility"]["components"]
         # in no section, so only the whole machine places them
