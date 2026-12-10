@@ -62,6 +62,7 @@ xsuite_unsupported = [
 
 _TYPE_MAP = {
     "Drift": laura_elements.Drift,
+    "Device": laura_elements.Diagnostic,
     "Bend": laura_elements.Dipole,
     "RBend": laura_elements.Dipole,
     "DipoleEdge": laura_elements.Marker,
@@ -78,7 +79,7 @@ _TYPE_MAP = {
     "BeamPositionMonitor": laura_elements.BeamPositionMonitor,
     "BeamProfileMonitor": laura_elements.Screen,
     "BeamSizeMonitor": laura_elements.Screen,
-    "BeamStatsMonitor": laura_elements.Screen,
+    "BeamStatsMonitor": laura_elements.BeamPositionMonitor,  # xtrack's successor to it
     "ParticlesMonitor": laura_elements.Screen,
     "LastTurnsMonitor": laura_elements.Screen,
     "LimitEllipse": laura_elements.Collimator,
@@ -116,12 +117,14 @@ _ORDER_TYPES = {
     3: laura_elements.Octupole,
 }
 _LOSSY_CONVERSIONS = {
+    "Device": "Xtrack's passive element (a MAD-X instrument, monitor or collimator) "
+    "says nothing of which, so it became a Diagnostic",
     "DipoleEdge": "no adjacent Bend/RBend was found, so its edge-focusing "
     "parameters (e1, hgap, fint) were not represented",
     "BeamPositionMonitor": "sampling and turn configuration was not represented",
     "BeamProfileMonitor": "sampling and profile-bin configuration was not represented",
     "BeamSizeMonitor": "beam-size statistics were reduced to a Screen",
-    "BeamStatsMonitor": "weighted beam statistics were reduced to a Screen",
+    "BeamStatsMonitor": "turn, bunch, slice and statistics configuration was not represented",
     "ParticlesMonitor": "particle-coordinate logging was reduced to a Screen",
     "LastTurnsMonitor": "particle-loss history was reduced to a Screen",
     "LimitRectEllipse": "the compound shape was reduced to its bounding size",
@@ -285,7 +288,7 @@ class XsuiteLatticeImporter(LatticeImporter):
         )
         definitions.update(
             {
-                name: float(self.line.varval[name])
+                name: float(self.line.vars.val[name])
                 for name in names
                 if name not in {"t_turn_s", "__vary_default"}
             }
@@ -601,8 +604,8 @@ class XsuiteLatticeImporter(LatticeImporter):
                     "phase": self._rf_phase(element_name, native),
                     "knl": [float(value) for value in native.knl],
                     "ksl": [float(value) for value in native.ksl],
-                    "pnl": [float(value) for value in native.pn],
-                    "psl": [float(value) for value in native.ps],
+                    "pnl": [float(v) for v in np.degrees(native.phase_n) + native.pn],
+                    "psl": [float(v) for v in np.degrees(native.phase_s) + native.ps],
                 }
             }
         if native_type == "BeamBeamBiGaussian2D":

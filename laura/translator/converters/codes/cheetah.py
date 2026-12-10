@@ -24,14 +24,34 @@ _STATS = (
 )
 
 
+def set_cheetah_tracking_method(segment: object, method: str) -> None:
+    """
+    Set ``method`` (``linear`` or ``second_order``) on the segment's drifts, quadrupoles and
+    dipoles, and its nearest on transverse deflecting cavities: ``drift_kick_drift`` for
+    ``second_order``. Cheetah's own TDC default moved from ``drift_kick_drift`` to ``linear``
+    in 0.8.5, so it is set here rather than left to the version; a Cheetah without a linear
+    TDC (< 0.8.5) keeps ``drift_kick_drift``. Sextupoles keep Cheetah's ``second_order``:
+    their linear map is a drift.
+    """
+    import cheetah
+
+    tdc = "drift_kick_drift" if method == "second_order" else method
+    for e in segment.flattened().elements:
+        if isinstance(e, cheetah.TransverseDeflectingCavity):
+            if tdc in e.supported_tracking_methods:
+                e.tracking_method = tdc
+        elif isinstance(e, (cheetah.Drift, cheetah.Quadrupole, cheetah.Dipole)):
+            e.tracking_method = method
+
+
 def choose_cheetah_tracking_method(
     segment: object, beam: object, tolerance: float = 0.01, num_particles: int = 1000
 ) -> str:
     """
     Resolves ``cheetah_tracking_method = "auto"`` for a beam: which order is needed depends
     on its energy spread and the lattice. A subsample of ``beam`` is tracked
-    through ``segment`` at first and second order, and the segment's drifts, quadrupoles
-    and dipoles are set to ``second_order`` (with a warning) if any final beam size or
+    through ``segment`` at first and second order, and the segment is set (by
+    :func:`set_cheetah_tracking_method`) to ``second_order`` (with a warning) if any final beam size or
     emittance differs by more than ``tolerance``; otherwise, or for a ``ParameterBeam``,
     which second order can't track, to ``linear``.
 
@@ -54,11 +74,6 @@ def choose_cheetah_tracking_method(
     import cheetah
     import torch
 
-    elements = [
-        e
-        for e in segment.flattened().elements
-        if isinstance(e, (cheetah.Drift, cheetah.Quadrupole, cheetah.Dipole))
-    ]
     method = "linear"
     if isinstance(beam, cheetah.ParticleBeam):
         idx = torch.randperm(beam.num_particles)[:num_particles]
@@ -71,8 +86,7 @@ def choose_cheetah_tracking_method(
         )
         stats = {}
         for m in ("linear", "second_order"):
-            for e in elements:
-                e.tracking_method = m
+            set_cheetah_tracking_method(segment, m)
             out = segment.track(sample)
             stats[m] = torch.stack([getattr(out, k) for k in _STATS])
         error = (
@@ -90,6 +104,5 @@ def choose_cheetah_tracking_method(
                 f"this beam, so second_order is used; set cheetah_tracking_method in the "
                 f"simulation settings to choose"
             )
-    for e in elements:
-        e.tracking_method = method
+    set_cheetah_tracking_method(segment, method)
     return method

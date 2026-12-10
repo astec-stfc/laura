@@ -53,15 +53,15 @@ xsuite = [
 ]
 
 ocelot = [
-    "ocelot-desy>=25.06.0",
+    "ocelot-collab>=26.6.1",  # ocelot-desy stopped at 25.06; same `ocelot` module
 ]
 
 cheetah = [
-    "cheetah-accelerator>=0.7.5",
+    "cheetah-accelerator>=0.8.0",
 ]
 
 wake_t = [
-    "wake_t>=0.8.0",
+    "wake_t>=0.9",
 ]
 
 bmad = [
@@ -69,7 +69,7 @@ bmad = [
 ]
 
 bdsim = [
-    "pybdsim>=3.6.1",
+    "pybdsim>=3.9",
 ]
 
 madx = [
@@ -139,8 +139,9 @@ full = [
 
 [project.urls]
 Homepage = "https://github.com/astec-stfc/laura"
+Documentation = "https://laura-accelerator.readthedocs.io/en/latest/"
 Repository = "https://github.com/astec-stfc/laura.git"
-Issues = "https://github.com/astec-stfc/laura/-/issues/"
+Issues = "https://github.com/astec-stfc/laura/issues"
 
 [tool.setuptools.packages.find]
 include = ["laura*"]

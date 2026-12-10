@@ -1754,16 +1754,20 @@ class MachineLayout(_ElementQueries, BaseLatticeModel, _MachineLayoutBase):
         element.name = flatten_occurrence(name)
         self.apply_settings(element, base)
         self.apply_pass_values(element, entry, base)
-        phys = getattr(element, "physical", None)
-        entrance = self.arc_lengths().get(name)
-        if phys is not None and phys.s is not None and entrance is not None:
-            offset = entrance + (phys.length or 0.0) / 2.0 - phys.s
-            # positions are read off the trajectory at s; the device has not moved
-            trajectory = phys._trajectory
-            if trajectory is not None:
-                phys._trajectory = Trajectory(trajectory._s + offset, trajectory._pos, trajectory._rots)
-            phys.s = phys.s + offset
+        self._move_to_arc(element, self.arc_lengths().get(name))
         return element
+
+    @staticmethod
+    def _move_to_arc(element, entrance: float | None) -> None:
+        """Put ``element``'s ``s`` at this path's arc length for its entrance."""
+        phys = getattr(element, "physical", None)
+        if phys is None or phys.s is None or entrance is None:
+            return
+        offset = entrance + (phys.length or 0.0) / 2.0 - phys.s
+        trajectory = phys._trajectory
+        if trajectory is not None:
+            phys._trajectory = Trajectory(trajectory._s + offset, trajectory._pos, trajectory._rots)
+        phys.s = phys.s + offset
 
     @property
     def names(self) -> List:
@@ -2035,10 +2039,30 @@ class MachineLayout(_ElementQueries, BaseLatticeModel, _MachineLayoutBase):
                 return True
         return False
 
+    def _boundary_index(self, point: str | float, first: bool) -> int:
+        """Index of the element named ``point``, or of the first (``first``)
+        or last element reaching arc length ``point`` [m], so that an element
+        the cut runs through is kept whole."""
+        if isinstance(point, str):
+            return self._lookup_index(point)
+        arcs = self.arc_lengths()
+        spans = [
+            (i, arcs[key], arcs[key] + (elem.physical.length or 0.0))
+            for i, (key, elem) in enumerate(
+                zip(self._occurrence_keys(), self._get_all_elements())
+            )
+            if key in arcs and not elem.subelement
+        ]
+        if first:
+            found = [i for i, entrance, exit in spans if exit > point or entrance >= point]
+            return found[0] if found else len(self._get_all_elements())
+        found = [i for i, entrance, exit in spans if entrance < point or exit <= point]
+        return found[-1] if found else -1
+
     def elements_between(
         self,
-        start: str = None,
-        end: str = None,
+        start: str | float | None = None,
+        end: str | float | None = None,
         element_type: Union[str, list, None] = None,
         element_model: Union[str, list, None] = None,
         element_class: Union[str, list, None] = None,
@@ -2051,10 +2075,12 @@ class MachineLayout(_ElementQueries, BaseLatticeModel, _MachineLayoutBase):
 
         Parameters
         ----------
-        start: str
-            Name of the element defining the start of the search region
-        end: str
-            Name of the element defining the end of the search region; a
+        start: str | float
+            Name of the element defining the start of the search region, or
+            an arc length [m] along this path (see :meth:`arc_lengths`); an
+            element the cut runs through is included
+        end: str | float
+            Name or arc length [m] of the end of the search region; a
             `LatticeError` if it comes before `start`
         element_type: str | list | None
             Filter by element type; if list, gather multiple types; if None, gather all.
@@ -2075,8 +2101,8 @@ class MachineLayout(_ElementQueries, BaseLatticeModel, _MachineLayoutBase):
         elements = self._get_all_elements()
         keys = self._occurrence_keys()
 
-        first = 0 if start is None else self._lookup_index(start)
-        last = len(elements) if end is None else self._lookup_index(end) + 1
+        first = 0 if start is None else self._boundary_index(start, first=True)
+        last = len(elements) if end is None else self._boundary_index(end, first=False) + 1
         if last <= first:
             raise LatticeError(
                 f"'{start}' comes after '{end}' along beam path '{self.name}'; "
@@ -2114,6 +2140,108 @@ class MachineLayout(_ElementQueries, BaseLatticeModel, _MachineLayoutBase):
         )
 
         return [keys[i] for i in indices]
+
+    def define_section(
+        self,
+        start: str | float | None = None,
+        end: str | float | None = None,
+        name: str | None = None,
+    ) -> SectionLattice:
+        """
+        One section holding every element from ``start`` to ``end`` (names
+        or arc lengths [m], as for :meth:`elements_between`), so that a code
+        gets one lattice rather than one per section.
+
+        Each element is a copy as this path runs it: with its :attr:`settings`,
+        a pass's values (``NAME#N`` is named ``NAME.N``), and ``s`` along this
+        path. Section-level values (beam pipe, space charge, reference energy)
+        come from the section ``start`` falls in. Export with
+        :meth:`~laura.translator.converters.section.SectionLatticeTranslator.from_section`.
+        """
+        traversals = range(len(self._sections_in_beam_order()))
+        if any(self._traversal_direction(t, None) < 0 for t in traversals):
+            # refuses the whole path; per-element reversal would lift it
+            raise LatticeError(
+                f"Beam path '{self.name}' runs a section backwards, which "
+                "define_section does not reverse; use define_layout instead."
+            )
+        keys = self.elements_between(start, end)
+        arcs = self.arc_lengths()
+        elements = {}
+        for key in keys:
+            element = self.element_on_pass(key)
+            if element is None:
+                element = self.get_element(key).model_copy(deep=True)
+            self._move_to_arc(element, arcs.get(key))
+            elements[element.name] = element
+        first_name = split_occurrence(keys[0])[0]
+        first = next(
+            s for s in self._sections_in_beam_order() if first_name in s.elements.elements
+        )
+        return SectionLattice(
+            name=name or self.name,
+            order=list(elements),
+            elements=ElementList(elements=elements),
+            master_lattice=self.master_lattice,
+            functional_definitions=self.functional_definitions,
+            resolve_functional=self.resolve_functional,
+            section_type=first.section_type,
+            reference_energy=first.reference_energy,
+            space_charge=first.space_charge,
+            beampipe_aperture_type=first.beampipe_aperture_type,
+            beampipe_size=first.beampipe_size,
+            beampipe_material=first.beampipe_material,
+        )
+
+    def define_layout(
+        self,
+        start: str | float | None = None,
+        end: str | float | None = None,
+        name: str | None = None,
+    ) -> "MachineLayout":
+        """This path cut to the elements from ``start`` to ``end`` (names or
+        arc lengths [m], as for :meth:`elements_between`).
+
+        Sections are kept, trimmed at either end, along with their direction
+        and this path's :attr:`settings`; neither the sections nor their
+        elements are copied. Export with
+        :meth:`~laura.translator.converters.layout.MachineLayoutTranslator.from_layout`.
+        """
+        if self.is_multipass:
+            # trimming would have to keep each pass's section and number
+            raise LatticeError(
+                f"Beam path '{self.name}' is multipass, which define_layout "
+                "does not cut; use define_section instead."
+            )
+        keep = set(self.elements_between(start, end))
+        sections = {}
+        for section in self._sections_in_beam_order():
+            order = [n for n in section.order if n in keep]
+            if order:
+                registry = section.elements.elements
+                sections[section.name] = section.model_copy(
+                    update={
+                        "order": order,
+                        "elements": ElementList(
+                            elements={n: registry[n] for n in order}
+                        ),
+                    }
+                )
+        layout = MachineLayout(
+            name=name or self.name,
+            sections=sections,
+            passes=[p for p in self.passes if p.section in sections],
+            layout_type=self.layout_type,
+            particle=self.particle,
+            settings=self.settings,
+            master_lattice=self.master_lattice,
+            functional_definitions=self.functional_definitions,
+            resolve_functional=self.resolve_functional,
+        )
+        layout._direction = {
+            k: v for k, v in self._direction.items() if k in sections
+        }
+        return layout
 
 
 class MachineModel(_ElementQueries, ModelBase, _MachineModelBase):
@@ -3308,10 +3436,53 @@ class MachineModel(_ElementQueries, ModelBase, _MachineModelBase):
             if layout.layout_type in filtered_types
         }
 
+    def _layout_for(self, end: str | float | None, path: str | None) -> MachineLayout:
+        """``path``, or the default layout -- or, when the element ``end`` is
+        not on it, the layout named after the section ``end`` is in."""
+        if path is None:
+            if hasattr(self, "_default_path") and self._default_path in self.lattices:
+                path = self._default_path
+            else:
+                raise Exception(
+                    '"default_layout" = %s is not defined, and more than one layout exists.'
+                    % self._default_path,
+                )
+            if isinstance(end, str):
+                area = self.get_element(end).machine_area
+                names = self.lattices[path]._get_all_element_names()
+                on_default = end in names or split_occurrence(end)[0] in names
+                if not on_default and area in self.lattices:
+                    path = area
+        elif path not in self.lattices:
+            raise Exception('"path" = %s is not defined' % path)
+        return self.lattices[path]
+
+    def define_section(
+        self,
+        start: str | float | None = None,
+        end: str | float | None = None,
+        path: str | None = None,
+        name: str | None = None,
+    ) -> SectionLattice:
+        """:meth:`MachineLayout.define_section` on beam path ``path``, chosen
+        as for :meth:`elements_between`."""
+        return self._layout_for(end, path).define_section(start, end, name)
+
+    def define_layout(
+        self,
+        start: str | float | None = None,
+        end: str | float | None = None,
+        path: str | None = None,
+        name: str | None = None,
+    ) -> MachineLayout:
+        """:meth:`MachineLayout.define_layout` on beam path ``path``, chosen
+        as for :meth:`elements_between`."""
+        return self._layout_for(end, path).define_layout(start, end, name)
+
     def elements_between(
         self,
-        start: str = None,
-        end: str = None,
+        start: str | float | None = None,
+        end: str | float | None = None,
         element_type: Union[str, list, None] = None,
         element_model: Union[str, list, None] = None,
         element_class: Union[str, list, None] = None,
@@ -3325,10 +3496,12 @@ class MachineModel(_ElementQueries, ModelBase, _MachineModelBase):
 
         Parameters
         ----------
-        start: str
-            Name of the element defining the start of the search region
-        end: str
-            Name of the element defining the end of the search region; a
+        start: str | float
+            Name of the element defining the start of the search region, or
+            an arc length [m] along the path; see
+            :meth:`MachineLayout.elements_between`
+        end: str | float
+            Name or arc length [m] of the end of the search region; a
             `LatticeError` if it comes before `start`
         element_type: str | list | None
             Filter by element type; if list, gather multiple types; if None, gather all.
@@ -3348,27 +3521,7 @@ class MachineModel(_ElementQueries, ModelBase, _MachineModelBase):
         List[str]
             Filtered names of elements.
         """
-        # determine the beam path
-        if path is None:
-            if hasattr(self, "_default_path") and self._default_path in self.lattices:
-                path = self._default_path
-            else:
-                raise Exception(
-                    '"default_layout" = %s is not defined, and more than one layout exists.'
-                    % self._default_path,
-                )
-            if end is not None:
-                area = self.get_element(end).machine_area
-                names = self.lattices[path]._get_all_element_names()
-                on_default = end in names or split_occurrence(end)[0] in names
-                if not on_default and area in self.lattices:
-                    path = area
-        elif path not in self.lattices:
-            raise Exception('"path" = %s is not defined' % path)
-        path_obj = self.lattices[path]
-
-        # return a list of elements along this beam path
-        elements = path_obj.elements_between(
+        elements = self._layout_for(end, path).elements_between(
             start=start,
             end=end,
             element_type=element_type,
