@@ -260,23 +260,43 @@ def _standing_wave_map(t):
     return field if types == ["1DElectroDynamic", "StandingWave"] else None
 
 
-def fourier_coefficients(z, field, ncoef: int = 100) -> tuple:
+def field_map_solenoid(t, ref) -> list | None:
     """
-    ``impactx.fourier_coefficients``: the cosine and sine coefficients of
-    ``field`` about the middle of ``z``, by the trapezoidal rule on a uniform
-    resampling.
+    A ``SoftSolenoid`` from an on-axis ``1DMagnetoStatic`` field map, fringes
+    included, or None without one. The map is placed from the field reference
+    position and scaled to ``field_amplitude`` [T] at its peak; what of it lies
+    past the element is cut off, as ImpactX spreads it over the element.
     """
-    z = np.asarray(z, dtype=float)
-    length = z[-1] - z[0]
-    h = length / (len(z) - 1)
-    uniform = z[0] + h * np.arange(len(z))
-    weights = np.full(len(z), h / (length / 2))
-    weights[[0, -1]] /= 2
-    angles = np.outer(
-        uniform - (z[0] + z[-1]) / 2, 2 * np.pi * np.arange(ncoef) / length
-    )
-    sampled = np.interp(uniform, z, field) * weights
-    return sampled @ np.cos(angles), sampled @ np.sin(angles)
+    field = getattr(t.simulation, "field_definition", None)
+    field_type = getattr(field, "field_type", None)
+    field_type = field_type.decode() if isinstance(field_type, bytes) else field_type
+    length = t.physical.length
+    if field_type != "1DMagnetoStatic" or not getattr(field, "read", False) or not length:
+        return None
+    offset = t.get_field_reference_position()[2] - np.asarray(t.physical.start.array)[2]
+    z = np.asarray(field.z_values, dtype=float) + offset
+    bz = np.asarray(field.Bz.value.val, dtype=float)
+    bz = bz / np.abs(bz).max()
+    outside = (z < -1e-9) | (z > length + 1e-9)
+    if np.abs(bz[outside]).max(initial=0.0) > 0.01:
+        warn(
+            f"{t.name}: its field map runs past the element, which ImpactX cuts off; "
+            "lengthen the element to cover the map."
+        )
+    s = np.linspace(0.0, length, max(len(z), 2))
+    return [
+        {
+            "type": "SoftSolenoid",
+            "name": t.name,
+            "ds": length,
+            "bscale": float(t.resolve(t.magnetic.field_amplitude)),
+            "unit": 1,
+            "z": s.tolist(),
+            "field_on_axis": np.interp(s, z, bz, left=0.0, right=0.0).tolist(),
+            "ncoef": 100,
+            "mapsteps": max(10, ceil(length / 1e-3)),  # steps of at most a millimetre
+        }
+    ]
 
 
 def field_map_cavity(t, ref) -> list | None:
@@ -298,7 +318,6 @@ def field_map_cavity(t, ref) -> list | None:
             f"{length:.4g} m; written as a thin ShortRF."
         )
         return None
-    cos, sin = fourier_coefficients(z, field.Ez.value.val)
     frequency = float(t.resolve(t.cavity.frequency))
     return [
         {
@@ -308,9 +327,9 @@ def field_map_cavity(t, ref) -> list | None:
             "escale": float(t.field_amplitude) * abs(ref["charge"]) / ref["mass"],
             "freq": frequency,
             "phase": float(t.cavity.crest) - float(t.phase),
-            "cos_coefficients": cos.tolist(),
-            "sin_coefficients": sin.tolist(),
-            # ImpactX's default of 10 steps gives a third of a TESLA cavity's gain
+            "z": z.tolist(),
+            "field_on_axis": np.asarray(field.Ez.value.val, dtype=float).tolist(),
+            "ncoef": 100,
             "mapsteps": ceil(200 * length * frequency / 299792458.0),
         }
     ]
@@ -369,6 +388,26 @@ def build_nonlinear_lens(t, model, ref) -> list:
         "cnll": float(t.resolve(magnetic.dimensional_parameter)),
     }
     return _thin(t, kick, model)
+
+
+def build_plasma_lens(t, model, ref) -> list:
+    """A ``ChrPlasmaLens`` of field gradient ``k`` [T/m], which ImpactX makes
+    focus a positive charge; LAURA's (Wake-T's) ``focusing_strength`` focuses
+    an electron. The beam's own plasma wakefields are not modelled."""
+    if t.wakefields:
+        warn(f"{t.name}: ImpactX's plasma lens has no plasma wakefields; they were dropped.")
+    if not t.physical.length:
+        warn(f"{t.name}: ImpactX has no thin plasma lens; written as a marker.")
+        return [{"type": "Marker", "name": t.name}]
+    return [
+        {
+            "type": "ChrPlasmaLens",
+            "name": t.name,
+            "ds": t.physical.length,
+            "k": -float(t.focusing_strength),
+            "unit": 1,
+        }
+    ]
 
 
 def build_aperture(t, model, ref) -> list:
@@ -445,6 +484,7 @@ impactx_conversion_rules = {
     "Solenoid": build_solenoid,
     "RFCavity": build_cavity,
     "NonLinearLens": build_nonlinear_lens,
+    "PlasmaLens": build_plasma_lens,
     "Aperture": build_aperture,
     "Collimator": build_aperture,
     "MatrixTransform": build_matrix,
@@ -455,16 +495,19 @@ model tier and the :func:`reference` particle."""
 
 def to_dicts(t, model: str, ref: dict, field_maps: bool = False) -> list:
     """``t`` as ImpactX element dicts: its builder's output, with the element's
-    alignment and an elliptical bore aperture on every part but drifts. With
+    alignment and an elliptical bore aperture on every part but drifts, or a
+    rectangular one as an ``Aperture`` at either end. With
     ``field_maps``, a cavity with a standing-wave field map is a
-    :func:`field_map_cavity`."""
+    :func:`field_map_cavity`, and a solenoid with an on-axis one a
+    :func:`field_map_solenoid`."""
     builder = impactx_conversion_rules.get(t.hardware_type)
     if builder is None:
         warn(
             f"Element type {t.hardware_type} of {t.name} not supported by ImpactX; using a drift"
         )
         builder = _passive
-    parts = field_map_cavity(t, ref) if field_maps and builder is build_cavity else None
+    field_map = {build_cavity: field_map_cavity, build_solenoid: field_map_solenoid}.get(builder)
+    parts = field_map(t, ref) if field_maps and field_map else None
     parts = parts or builder(t, model, ref)
     # a bend's rotation rolls its frame, as MAD-X's tilt; a roll error has nowhere to go
     curved = t._curved
@@ -479,9 +522,9 @@ def to_dicts(t, model: str, ref: dict, field_maps: bool = False) -> list:
     }
     bore = None if builder is build_aperture else t._rftrack_aperture_params("ImpactX")
     if bore is not None and bore[2] != "circular":
-        warn(
-            f"{t.name}: ImpactX element apertures are elliptical; the rectangular bore was dropped."
-        )
+        # element apertures are elliptical: a rectangle cuts at either end only
+        rectangle = {"type": "Aperture", "aperture_x": bore[0], "aperture_y": bore[1], "shape": "rectangular"}
+        parts = [{**rectangle, "name": f"{t.name}_bore_entry"}, *parts, {**rectangle, "name": f"{t.name}_bore_exit"}]
         bore = None
     for part in parts:
         if part["type"] in ("Marker", *_DRIFTS.values()):

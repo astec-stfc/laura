@@ -263,6 +263,7 @@ class RFCavityTranslator(BaseElementTranslator):
         # the exact computation _write_astra_cavity uses for ASTRA's own
         # C_pos, see SolenoidTranslator.to_slipstream()'s identical fix.
         field_ref_pos = self.get_field_reference_position()
+        deflector = self.hardware_type in ("RFDeflectingCavity", "CrabCavity")
         return SlipstreamElement(
             name=self.name,
             hardware_type=self.hardware_type,
@@ -273,10 +274,11 @@ class RFCavityTranslator(BaseElementTranslator):
             e_max_v_per_m=self.field_amplitude,
             frequency_hz=self.cavity.frequency,
             n_cells=self.get_cells() or 0,
-            phase_deg=90.0 - self.phase,
+            phase_deg=-self.phase if deflector else 90.0 - self.phase,
             injector_phase_deg=self.phase,
             crest_deg=self.cavity.crest,
-            voltage_v=self.voltage,
+            voltage_v=self.field_amplitude if deflector else self.voltage,
+            cell_length=self.cavity.cell_length or 0.0,
             n_kicks=3 * self.get_cells() if (self.get_cells() or 0) > 1 else 1,
             change_p0=bool(self.simulation.change_p0),
             end1_focus=bool(self.simulation.end1_focus),
@@ -699,7 +701,7 @@ class RFCavityTranslator(BaseElementTranslator):
         if "phase" in keywords:
             keywords["phase"] = -self.cavity.phase * np.pi / 180
         if "gradient" in keywords:
-            if self.structure_type == "TravellingWave":
+            if self.structure_type == "TravellingWave" and obj.__name__ != "RFX":
                 keywords["gradient"] *= abs(
                     (self.get_cells() + 3.8)
                     * self.cavity.cell_length
@@ -791,7 +793,7 @@ class RFCavityTranslator(BaseElementTranslator):
 
         The reference momentum is raised in two steps, either side of the
         cavity, so that through it the beam's slip behind the reference,
-        averaged over the kicks, is zero; a ``ZetaShift`` then takes off what
+        averaged over the kicks, is zero; a ``TimeDelay`` then takes off what
         is left at the exit. The steps only
         rescale ``px``, so the transverse map is unchanged.
 
@@ -842,7 +844,7 @@ class RFCavityTranslator(BaseElementTranslator):
             taylor_map(np.linalg.inv(exit @ body) @ target),
             xt.ReferenceEnergyIncrease(Delta_p0c=mean - p0c),
             xt.ReferenceEnergyIncrease(Delta_p0c=p1 - mean),
-            xt.ZetaShift(dzeta=slip),  # zeta -= dzeta
+            xt.TimeDelay(shift_zeta=slip),  # zeta -= shift_zeta
             taylor_map(exit),
             p1,
         )

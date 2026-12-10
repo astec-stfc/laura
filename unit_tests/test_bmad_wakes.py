@@ -6,6 +6,7 @@ import pytest
 from laura.translator.utils.bmad import (
     bmad_sr_wake_function,
     sample_bmad_sr_wake,
+    sample_bmad_z_long_wake,
 )
 
 
@@ -145,3 +146,26 @@ def test_transverse_modes_that_are_not_dipole_are_dropped():
 
     with pytest.warns(UserWarning, match="trailing"):
         assert sample_bmad_sr_wake(_base(), (), modes, samples=3) is None
+
+
+_Z_LONG = {"dz": 1e-3, "smoothing_sigma": 0.0, "position_dependence": "none"}
+_TABLE = [[-2e-3, 20.0], [-1e-3, 10.0], [0.0, 5.0], [1e-3, 0.0], [2e-3, 0.0]]
+
+
+def test_a_z_long_table_keeps_the_half_behind_the_source_scaled_as_bmad_tracks_it():
+    """Tao pads to [-z0, z0]; amp_scale, length and z_scale apply at tracking."""
+    base = _base(**{"sr%amp_scale": 3.0, "sr%scale_with_length": True, "sr%z_scale": 2.0})
+
+    sampled = sample_bmad_z_long_wake(base, _Z_LONG, _TABLE, length=2.0)
+
+    assert sampled["z"] == pytest.approx([-1e-3, -0.5e-3, 0.0])
+    assert sampled["Wz"] == pytest.approx([120.0, 60.0, 30.0])
+
+
+def test_a_position_dependent_z_long_wake_is_dropped_and_smoothing_ignored():
+    with pytest.warns(UserWarning, match="x_leading"):
+        dropped = {**_Z_LONG, "position_dependence": "x_leading"}
+        assert sample_bmad_z_long_wake(_base(), dropped, _TABLE) is None
+    with pytest.warns(UserWarning, match="smoothing is ignored"):
+        smoothed = {**_Z_LONG, "smoothing_sigma": 1e-4}
+        assert sample_bmad_z_long_wake(_base(), smoothed, _TABLE)["Wz"][-1] == 5.0

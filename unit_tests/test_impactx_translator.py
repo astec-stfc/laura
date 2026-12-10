@@ -15,6 +15,7 @@ from laura.models.element import (
     CrabCavity,
     Dipole,
     MatrixTransform,
+    PlasmaLens,
     Quadrupole,
     RFCavity,
     Sextupole,
@@ -22,10 +23,7 @@ from laura.models.element import (
     Wiggler,
 )
 from laura.models.element_list import ElementList, SectionLattice
-from laura.translator.conversion_rules.codes.impactx_conversion import (
-    fourier_coefficients,
-    tier,
-)
+from laura.translator.conversion_rules.codes.impactx_conversion import tier
 from laura.translator.converters.converter import translate_elements
 from laura.translator.converters.section import SectionLatticeTranslator
 from laura.translator.utils.fields import FieldMap
@@ -418,14 +416,64 @@ def field_map_cavity(
     )
 
 
-def test_fourier_coefficients_match_impactx():
-    impactx = pytest.importorskip("impactx")
-    z = np.sort(np.random.default_rng(1).uniform(-0.5, 0.5, 200))
-    field = np.cos(3 * np.pi * z) + 0.3 * z
-    ours = fourier_coefficients(z, field, 40)
-    np.testing.assert_allclose(
-        ours, impactx.fourier_coefficients(z, field, 40), atol=1e-14
+def field_map_solenoid(tmp_path, length=0.5, w=5e-3):
+    """A 1 T solenoid whose on-axis map has tanh fringes 3w inside each end."""
+    z = np.linspace(0, length, 501)
+    field = FieldMap()
+    field.filename = str(tmp_path / "solenoid.hdf5")
+    field.field_type = "1DMagnetoStatic"
+    field.z = FieldParameter(name="z", value=UnitValue(z, "m"))
+    bz = 0.5 * (np.tanh((z - 3 * w) / w) - np.tanh((z - length + 3 * w) / w))
+    field.Bz = FieldParameter(name="Bz", value=UnitValue(bz, "T"))
+    field.read = True
+    return Solenoid(
+        name="s1",
+        machine_area="S",
+        physical={"middle": {"z": length / 2}, "length": length},
+        magnetic={"length": length, "field_amplitude": 1.0},
+        simulation={"field_definition": field.write_field_file(code="hdf5")},
     )
+
+
+def test_a_field_map_solenoid_tracks_as_its_hard_edge_equivalent(tmp_path):
+    """With ``field_maps`` an on-axis map is a ``SoftSolenoid``, whose fringes
+    turn an electron as the hard edge of the same field integral does."""
+    length, w = 0.5, 5e-3  # the hard edge is L - 6w long
+    (d,) = translator(field_map_solenoid(tmp_path, length, w)).to_impactx(energy=E * 1e6, field_maps=True)
+    assert d["type"] == "SoftSolenoid"
+    hard = [
+        {"type": "Drift", "name": "a", "ds": 3 * w},
+        {"type": "Sol", "name": "b", "ds": length - 6 * w, "ks": 1.0 / (-P / 299.792458)},
+        {"type": "Drift", "name": "c", "ds": 3 * w},
+    ]
+    start = [[1e-3, 0, 0, 0, 0, 0]]
+    np.testing.assert_allclose(impactx_track([d], start)[:, :4], impactx_track(hard, start)[:, :4], rtol=0.02, atol=1e-8)
+
+
+def test_a_plasma_lens_focuses_an_electron_in_both_planes():
+    lens = PlasmaLens(name="apl", machine_area="S", physical={"length": 0.1}, focusing_strength=100.0)
+    (d,) = translator(lens).to_impactx()
+    k = 100.0 / (P / 299.792458)  # [1/m^2]
+    (x, px, y, py, *_), = impactx_track([d], [[1e-3, 0, 1e-3, 0, 0, 0]])
+    expected = -1e-3 * np.sqrt(k) * np.sin(np.sqrt(k) * 0.1) * P
+    assert (px, py) == pytest.approx((expected, expected), rel=1e-3)
+
+
+def test_rectangular_bore_cuts_at_either_end():
+    q = Quadrupole(
+        name="q",
+        machine_area="S",
+        physical={"length": 0.3},
+        magnetic={"length": 0.3, "k1l": 0.0},
+        aperture={"shape": "rectangular", "horizontal_size": 0.01, "vertical_size": 0.02},
+    )
+    dicts = translator(q).to_impactx()
+    assert [(d["type"], d.get("shape")) for d in dicts] == [
+        ("Aperture", "rectangular"), ("ExactDrift", None), ("Aperture", "rectangular"),
+    ]
+    # a corner an ellipse would cut survives; past the side does not
+    survivors = impactx_track(dicts, [[0.0095, 0, 0.0195, 0, 0, 0], [0.0105, 0, 0, 0, 0, 0]])
+    np.testing.assert_allclose(survivors[:, [0, 2]], [[0.0095, 0.0195]])
 
 
 def test_a_standing_wave_field_map_tracks_with_its_transit_time_gain(tmp_path):

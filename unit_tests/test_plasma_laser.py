@@ -62,6 +62,33 @@ def test_wake_t_applies_the_parabolic_channel_once():
     assert ratio == pytest.approx(1.1)
 
 
+def test_wake_t_ion_motion_and_adaptive_grids_reach_the_solver():
+    """quasistatic_2d_ion used to pass none of the ion settings, so ions never moved."""
+    pytest.importorskip("wake_t", minversion="0.9")
+    from scipy.constants import m_p
+
+    plasma = _plasma()
+    plasma.simulation.wakefield_model = "quasistatic_2d_ion"
+    plasma.simulation.ion_motion = True
+    plasma.simulation.ion_mass = 4 * m_p
+    plasma.simulation.free_electrons_per_ion = 2
+    plasma.simulation.use_adaptive_grids = True
+    plasma.simulation.adaptive_grid_n_radial = 32
+    plasma.simulation.adaptive_grid_r_lim = 2e-5
+    wf = translate_elements([plasma])["P"].to_wake_t().wakefield
+    assert wf.ion_motion and wf.ion_mass == pytest.approx(4 * m_p) and wf.free_electrons_per_ion == 2
+    assert wf.use_adaptive_grids and wf.adaptive_grid_nr == 32 and wf.adaptive_grid_r_lim == pytest.approx(2e-5)
+    assert wf.adaptive_grid_r_max is None  # unset: left to Wake-T's default
+
+
+def test_wake_t_defaults_leave_ions_fixed():
+    pytest.importorskip("wake_t", minversion="0.9")
+    from scipy.constants import m_p
+
+    wf = translate_elements([_plasma()])["P"].to_wake_t().wakefield
+    assert not wf.ion_motion and wf.ion_mass == pytest.approx(m_p) and not wf.use_adaptive_grids
+
+
 def test_plasma_lens_to_wake_t():
     wake_t = pytest.importorskip("wake_t")
     lens = PlasmaLens(name="APL", machine_area="X", physical={"length": 0.02},

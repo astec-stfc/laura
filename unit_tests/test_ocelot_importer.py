@@ -30,7 +30,7 @@ def _elements(*sequence, **kwargs):
 
 
 def test_importing_codes_does_not_load_ocelot():
-    """ocelot-desy is optional and ocelot_conversion raises ImportError without it. A
+    """ocelot-collab is optional and ocelot_conversion raises ImportError without it. A
     fresh subprocess, so an already-imported `ocelot` cannot mask the check.
     """
     result = subprocess.run(
