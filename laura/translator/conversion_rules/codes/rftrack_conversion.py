@@ -55,7 +55,7 @@ def space_charge_engine(npart, sample_interval: int = 1, mirror_z=None):
     the nearest power of two to the cube root of the (down-sampled) particle
     count, minimum 4 (``laura.translator.utils.classes.get_grid_size``).
 
-    Install it as ``RF_Track.cvar.SC_engine``: RF-Track 2.7.4 tracks a ``Lattice``
+    Install it as ``RF_Track.cvar.SC_engine``: RF-Track (2.7.4, still 2.8.0) tracks a ``Lattice``
     or ``Volume`` with that global engine and ignores their ``set_sc_engine``.
 
     Parameters
@@ -342,7 +342,8 @@ def _multipole_args(t, order: int) -> tuple:
     return (t.physical.length, float("nan"), np.array(knl))
 
 
-# RF-Track has no Sextupole/Octupole class: a Multipole carrying only K2L/K3L
+# A Multipole carrying only K2L/K3L for both: RF-Track has no Octupole, and its Sextupole
+# integrates a field (it has odeint settings) where Multipole is a kick/matrix element
 # (MAD-X convention, same as LAURA's own multipole model).
 build_sextupole, repr_sextupole = _make(
     "Multipole", lambda t, P_Q: _multipole_args(t, 2)

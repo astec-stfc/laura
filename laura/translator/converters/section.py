@@ -29,6 +29,7 @@ from ..utils.bmad import (
     bmad_beginning_datum,
     bmad_leading_drift,
     bmad_patch,
+    bmad_patch_values,
     bmad_safe_names,
 )
 from ..utils.fields import FieldMap
@@ -50,6 +51,8 @@ from ..utils.pals import (
 from .ac_dipole import ACDipoleTranslator
 from .aperture import ApertureTranslator
 from .cavity import RFCavityTranslator
+from .codes.bdsim import use_before_samplers
+from .codes.cheetah import set_cheetah_tracking_method
 from .codes import (
     astra_unsupported,
     bdsim_unsupported,
@@ -72,7 +75,7 @@ from .codes.gpt import GptCcs, GptDtMinT, GptZMinMax
 from .codes.slipstream import SlipstreamElement
 from .converter import translate_elements
 from .diagnostic import DiagnosticTranslator
-from .magnet import MagnetTranslator, SolenoidTranslator
+from .magnet import MagnetTranslator, SolenoidTranslator, ocelot_field_map_solenoid
 from .matrix import MatrixTransformTranslator, madx_gamma
 from .wake import WakefieldTranslator
 
@@ -218,10 +221,17 @@ class SectionLatticeTranslator(SectionLattice):
     :func:`~laura.translator.utils.functions.writes_beam`; off, only at the end."""
 
     cheetah_tracking_method: Literal["auto", "linear", "second_order"] = "auto"
-    """Tracking method for Cheetah's drifts, quadrupoles and dipoles. ``second_order`` is
+    """Tracking method for Cheetah's drifts, quadrupoles, dipoles and (as ``drift_kick_drift``
+    for ``second_order``) transverse deflecting cavities. ``second_order`` is
     better but slower. ``auto`` writes ``linear``, for
     :func:`~laura.translator.converters.codes.cheetah.choose_cheetah_tracking_method`
     to raise to ``second_order`` if the beam needs it."""
+
+    cheetah_patches: bool = False
+    """Follow sideways steps and turns in the layout with Cheetah ``Patch`` elements
+    (Cheetah >= 0.8.5); below 10 um / 10 urad they are taken
+    as layout rounding. Off by default: a dipole stored at zero angle where the layout
+    bends then steers the beam off the axis, where Cheetah otherwise tracks straight through."""
 
     opal_version: str = "202210"
     """Version of OPAL to write for; propagated to the elements, which use it
@@ -894,7 +904,12 @@ class SectionLatticeTranslator(SectionLattice):
             master_lattice=self.master_lattice,
             directory=self.directory,
         )
-        return [d.to_slipstream() for d in elem_dict.values()]
+        records = []
+        for d in elem_dict.values():
+            record = d.to_slipstream()
+            record.dx, record.dy, record.tilt = d.dx, d.dy, d.roll
+            records.append(record)
+        return records
 
     def to_gpt(
         self,
@@ -1333,7 +1348,7 @@ class SectionLatticeTranslator(SectionLattice):
                 )
         return string
 
-    def to_ocelot(self, save=False, Brho: float = 0.0) -> "MagneticLattice":
+    def to_ocelot(self, save=False, Brho: float = 0.0, field_maps: bool = False) -> "MagneticLattice":
         """
         Create an Ocelot-compatible magnetic lattice object based on the lattice information.
 
@@ -1344,6 +1359,10 @@ class SectionLatticeTranslator(SectionLattice):
         Brho: float
             Rigidity ``p / q`` [T*m], negative for electrons, to normalise
             solenoid strengths.
+        field_maps: bool
+            Track a solenoid with an on-axis field map through it (Ocelot >= 26);
+            see :meth:`~laura.translator.converters.magnet.SolenoidTranslator._ocelot_field_map`.
+            A saved lattice file holds its hard-edge equivalent.
 
         Returns
         -------
@@ -1355,10 +1374,12 @@ class SectionLatticeTranslator(SectionLattice):
         from ocelot.cpbd.elements import Matrix as OcelotMatrix
         from ocelot.cpbd.elements import Octupole, Undulator
         from ocelot.cpbd.magnetic_lattice import MagneticLattice
+        from ocelot.cpbd.transformations import runge_kutta
         from ocelot.cpbd.transformations.kick import KickTM
-        from ocelot.cpbd.transformations.runge_kutta import RungeKuttaTM
         from ocelot.cpbd.transformations.second_order import SecondTM
 
+        # RungeKuttaOcelotTM is Ocelot >= 26; SIMBA <= 0.7.2 pins ocelot-desy 25.06
+        runge_kutta_tm = getattr(runge_kutta, "RungeKuttaOcelotTM", runge_kutta.RungeKuttaTM)
         self._check_elements_supported("ocelot")
 
         elem_dict = self._translate(self.create_drifts().values())
@@ -1370,14 +1391,16 @@ class SectionLatticeTranslator(SectionLattice):
         method = {
             "global": SecondTM,
             Octupole: KickTM,
-            Undulator: SecondTM if helical else RungeKuttaTM,
+            Undulator: SecondTM if helical else runge_kutta_tm,
         }
+        if field_maps and ocelot_field_map_solenoid() is not None:
+            method[ocelot_field_map_solenoid()] = runge_kutta_tm
         elements = []
 
         symbolic = not self.resolve_functional
         for d in elem_dict.values():
             obj = (
-                d.to_ocelot(Brho=Brho)
+                d.to_ocelot(Brho=Brho, field_maps=field_maps)
                 if isinstance(d, SolenoidTranslator)
                 else d.to_ocelot()
             )
@@ -1628,6 +1651,113 @@ class SectionLatticeTranslator(SectionLattice):
             obj.tilt = obj.tilt + roll
         element._warn_dropped_misalignment("cheetah", written, hasattr(obj, "tilt"))
 
+    def _cheetah_element(self, element, Brho: float) -> Any:
+        """``element`` as a Cheetah element, misaligned, with its LAURA name (before
+        Cheetah sanitises it) as ``metadata["laura_name"]`` (Cheetah >= 0.8.3); None if it has none."""
+        obj = (
+            element.to_cheetah(Brho=Brho)
+            if isinstance(element, SolenoidTranslator)
+            else element.to_cheetah()
+        )
+        if obj is not None:
+            self._cheetah_misalignment(element, obj)
+            if hasattr(obj, "metadata"):
+                obj.metadata["laura_name"] = element.name
+        return obj
+
+    def _cheetah_subelements(self, elem_dict: dict, Brho: float) -> list:
+        """
+        The section's zero-length subelements (a BPM, screen or marker inside a magnet) as
+        ``(s, Cheetah element)`` in s order, for :meth:`to_cheetah` to inline. Cheetah cannot
+        overlap thick elements, so a thick subelement is left out with a warning; a combined
+        corrector's H/V parts are the corrector itself.
+        """
+        by_name = self.elements.elements
+        bounds = [_s_bounds(element) for element in elem_dict.values()]
+        first, last = min(b[0] for b in bounds), max(b[1] for b in bounds)
+        found = []
+        for element in by_name.values():
+            if not element.is_subelement():
+                continue
+            parent = by_name.get(element.subelement) if isinstance(element.subelement, str) else None
+            if (
+                parent is not None
+                and parent.hardware_type == "Combined_Corrector"
+                and element.hardware_type in {"Horizontal_Corrector", "Vertical_Corrector"}
+            ):
+                continue
+            s = _s_bounds(element)[0]
+            if not first - 1e-9 <= s <= last + 1e-9:
+                continue
+            if element.physical.length:
+                warn(
+                    f"{element.name} overlaps {element.subelement}; Cheetah cannot superimpose "
+                    "thick elements, so it is left out."
+                )
+                continue
+            obj = self._cheetah_element(self._translate([element])[element.name], Brho)
+            if obj is not None:
+                found.append((s, obj))
+        return sorted(found, key=lambda item: item[0])
+
+    @staticmethod
+    def _cheetah_inline(element, obj, start: float, inside: list) -> list:
+        """
+        ``obj`` cut where the zero-length subelements ``inside`` (``(s, Cheetah element)``)
+        sit, with them between the pieces. Cheetah cuts only drifts, quadrupoles and
+        solenoids; anything else takes them at its exit, with a warning.
+        """
+        from torch import tensor
+
+        if not inside:
+            return [obj]
+        copy = obj.split(obj.length)
+        if len(copy) != 1 or copy[0] is obj:
+            warn(
+                f"{element.name}: Cheetah cannot split a {type(obj).__name__}, so it takes "
+                f"{', '.join(sub.name for _, sub in inside)} at its exit."
+            )
+            return [obj, *(sub for _, sub in inside)]
+        edges = [0.0, *(s - start for s, _ in inside), float(obj.length)]
+        pieces = []
+        for i, (a, b) in enumerate(zip(edges, edges[1:])):
+            piece = obj.split(obj.length)[0]
+            piece.length = tensor(b - a, dtype=obj.length.dtype)
+            piece.name = f"{obj.name}_split_{i}"
+            pieces.append(piece)
+        inlined = [pieces[0]]
+        for (_, sub), piece in zip(inside, pieces[1:]):
+            inlined += [sub, piece]
+        return inlined
+
+    @staticmethod
+    def _cheetah_patch(previous, following) -> Any:
+        """
+        A Cheetah ``Patch`` (0.8.5) for a sideways step or a turn between two neighbours, from
+        the Bmad writer's geometry (:func:`~laura.translator.utils.bmad.bmad_patch_values`);
+        None where the drift between them says it all, or the step and turn are below
+        10 um / 10 urad (layout rounding). A gap that only runs backwards (an overlap)
+        keeps its negative drift. See :attr:`cheetah_patches`.
+        """
+        import cheetah
+        from torch import float64, tensor
+
+        values = bmad_patch_values(previous, following)
+        if values is None or not hasattr(cheetah, "Patch"):
+            return None
+        if all(abs(v) <= 1e-5 for key, v in values.items() if key != "z_offset"):
+            return None
+        return cheetah.Patch(
+            position_offset=tensor(
+                [values["x_offset"], values["y_offset"], values["z_offset"]], dtype=float64
+            ),
+            pitch=tensor([values["x_pitch"], values["y_pitch"]], dtype=float64),
+            tilt=tensor(values["tilt"], dtype=float64),
+            name=f"{previous.name}_patch",
+            sanitize_name=True,
+            dtype=float64,
+        )
+
     def to_cheetah(self, save=False, Brho: float = 0.0) -> "Segment":
         """
         Create a Cheetah-compatible lattice segment object based on the lattice information.
@@ -1650,30 +1780,50 @@ class SectionLatticeTranslator(SectionLattice):
 
         self._check_elements_supported("cheetah")
         self._warn_dropped_wakes("Cheetah")
+        if self.cheetah_patches and not hasattr(cheetah, "Patch"):
+            warn("cheetah_patches needs Cheetah >= 0.8.5, which has Patch; the layout's steps and turns are left out.")
 
         elem_dict = self._translate(self.create_drifts().values())
         self._apply_tw_focusing(elem_dict)
+        subelements = self._cheetah_subelements(elem_dict, Brho)
         segment = []
-        segments = False
+        previous = None  # the last element of the lattice itself (not a drift createDrifts made)
+        gap = []  # the drift pieces since it, which a patch replaces
         for element in elem_dict.values():
-            if not element.subelement:
-                elem = (
-                    element.to_cheetah(Brho=Brho)
-                    if isinstance(element, SolenoidTranslator)
-                    else element.to_cheetah()
+            if element.subelement:
+                continue
+            elem = self._cheetah_element(element, Brho)
+            if elem is None:
+                continue
+            generated = element.name not in self.elements.elements
+            if not generated:
+                patch = (
+                    self._cheetah_patch(previous, element)
+                    if self.cheetah_patches and previous is not None
+                    else None
                 )
-                if elem is not None:
-                    self._cheetah_misalignment(element, elem)
-                    segment.append(elem)
-                    segments = True
-        if segments:
-            full_segment = Segment(elements=segment, name=self.name)
-        else:
+                if patch is not None:
+                    at = segment.index(gap[0]) if gap else len(segment)
+                    segment = [e for e in segment if e not in gap]
+                    segment.insert(at, patch)
+                previous, gap = element, []
+            start, end = _s_bounds(element)
+            while subelements and subelements[0][0] <= start + 1e-9:
+                segment.append(subelements.pop(0)[1])
+            inside = []
+            while subelements and subelements[0][0] < end - 1e-9:
+                inside.append(subelements.pop(0))
+            pieces = self._cheetah_inline(element, elem, start, inside)
+            segment += pieces
+            if generated:
+                gap += [e for e in pieces if all(e is not sub for _, sub in inside)]
+        segment += [sub for _, sub in subelements]
+        if not segment:
             raise ValueError(f"No cheetah elements added for {self.name}")
-        method = self.cheetah_tracking_method.replace("auto", "linear")
-        for elem in full_segment.flattened().elements:
-            if isinstance(elem, (cheetah.Drift, cheetah.Quadrupole, cheetah.Dipole)):
-                elem.tracking_method = method
+        full_segment = Segment(elements=segment, name=self.name)
+        set_cheetah_tracking_method(
+            full_segment, self.cheetah_tracking_method.replace("auto", "linear")
+        )
 
         if save:
             full_segment.to_lattice_json(filepath=f"{self.directory}/{self.name}.json")
@@ -1687,6 +1837,7 @@ class SectionLatticeTranslator(SectionLattice):
         particle_ref: Any = None,
         save=True,
         turns: int = 1,
+        field_maps: bool = False,
     ) -> "Line":
         """
         Create an Xsuite-compatible lattice line object based on the lattice information.
@@ -1703,6 +1854,10 @@ class SectionLatticeTranslator(SectionLattice):
             Flag to indicate whether to save the `Line` to JSON.
         turns: int
             How many turns the line will be tracked for.
+        field_maps: bool
+            Solenoids with an on-axis field map as ``xt.SplineBoris`` pieces through it,
+            rather than hard-edge; see
+            :meth:`~laura.translator.converters.magnet.SolenoidTranslator.to_xsuite`.
 
         Returns
         -------
@@ -1752,7 +1907,9 @@ class SectionLatticeTranslator(SectionLattice):
                         if p0c is not None
                         else 0.0
                     )
-                    parts = element.to_xsuite(beam_length=beam_length, Brho=Brho)
+                    parts = element.to_xsuite(
+                        beam_length=beam_length, Brho=Brho, field_maps=field_maps
+                    )
                 elif isinstance(element, MatrixTransformTranslator):
                     parts = element.to_xsuite(beam_length=beam_length, gamma=gamma)
                 else:
@@ -1794,6 +1951,15 @@ class SectionLatticeTranslator(SectionLattice):
                             misalignment["rot_shift_anchor"] = (
                                 element.physical.length / 2
                             )
+                        # a field-map solenoid (SplineBoris) takes only shift_x / shift_y
+                        fields = component._xofields
+                        dropped = [k for k in misalignment if k not in fields and k != "rot_shift_anchor"]
+                        if dropped:
+                            warn(
+                                f"{element.name}: Xsuite's {component.__name__} takes no "
+                                f"{', '.join(dropped)}, so they are dropped."
+                            )
+                        misalignment = {k: v for k, v in misalignment.items() if k in fields}
                         properties.update(misalignment)
                     if any(_is_symbolic(v) for v in properties.values()):
                         env.new(name, component, **properties)
@@ -2176,18 +2342,6 @@ class SectionLatticeTranslator(SectionLattice):
                     vfile.write(definitions)
             main_file = f"{self.directory}/{sanitized_name}.gmad"
             machine.Write(main_file)
-            # pybdsim 3.9 writes `use` last, after the samplers; BDSIM needs it before them
-            with open(main_file) as f:
-                lines = f.readlines()
-            use = [line for line in lines if line.startswith("use,")]
-            if use:
-                lines.remove(use[0])
-                sequence = next(
-                    i for i, line in enumerate(lines) if line.startswith("include")
-                    and line.rstrip().endswith("_sequence.gmad;")
-                )
-                lines.insert(sequence + 1, use[0])
-                with open(main_file, "w") as f:
-                    f.writelines(lines)
+            use_before_samplers(main_file)
 
         return machine

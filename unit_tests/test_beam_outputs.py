@@ -136,4 +136,4 @@ def test_xsuite(section, beam_outputs):
     line = section.to_xsuite(beam_length=10, save=False)
     types_ = {n: type(e).__name__ for n, e in line.element_dict.items()}
     assert {n for n, t in types_.items() if t == "ParticlesMonitor"} == expected(beam_outputs)
-    assert types_["BPM"] == "BeamPositionMonitor"
+    assert types_["BPM"] in {"BeamStatsMonitor", "BeamPositionMonitor"}  # the latter before xtrack has the former

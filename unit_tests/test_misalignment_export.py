@@ -400,3 +400,95 @@ def test_cheetah_writes_offsets_and_roll():
     q = next(e for e in segment.elements if e.name == "q")
     assert q.misalignment.tolist() == pytest.approx([1e-3, -2e-3])
     assert float(q.tilt) == pytest.approx(0.106)
+
+
+def test_cheetah_warns_when_an_element_falls_back_to_a_drift():
+    """It used to fall back silently. (In a section diagnostics are zero length, so they become screens.)"""
+    cheetah = pytest.importorskip("cheetah")
+    from laura.models.element import BeamPositionMonitor
+
+    bpm = BeamPositionMonitor(name="bpm", machine_area="S", physical={"length": 0.2})
+    with pytest.warns(UserWarning, match="could not build a Cheetah BPM.*as a Drift"):
+        assert isinstance(translate_elements([bpm])["bpm"].to_cheetah(), cheetah.Drift)
+
+
+def test_cheetah_inlines_a_bpm_inside_a_quadrupole_where_it_sits():
+    """It used to be dropped. The quadrupole is cut there; the BPM keeps its LAURA name as metadata."""
+    pytest.importorskip("cheetah")
+    from laura.models.element import BeamPositionMonitor, Marker
+
+    q = Quadrupole(name="Q1", machine_area="S", physical={"length": 0.4, "middle": [0, 0, 1.0]},
+                   magnetic={"k1l": 0.2})
+    bpm = BeamPositionMonitor(name="BPM-1", machine_area="S", subelement="Q1",
+                              physical={"length": 0.0, "middle": [0, 0, 1.1]})
+    end = Marker(name="END", machine_area="S", physical={"middle": [0, 0, 2.0]})
+    elements = section(q, bpm, end).to_cheetah().elements
+    assert [type(e).__name__ for e in elements[:3]] == ["Quadrupole", "BPM", "Quadrupole"]
+    assert [float(elements[0].length), float(elements[2].length)] == pytest.approx([0.3, 0.1])
+    assert float(elements[0].k1) == float(elements[2].k1)
+    if hasattr(elements[1], "metadata"):  # Cheetah >= 0.8.3
+        assert elements[1].metadata["laura_name"] == "BPM-1"
+
+
+def test_cheetah_takes_a_subelement_it_cannot_cut_at_the_exit():
+    pytest.importorskip("cheetah")
+    from laura.models.element import BeamPositionMonitor, Marker
+
+    b = Dipole(name="B1", machine_area="S", physical={"length": 0.4, "middle": [0, 0, 1.0]},
+               magnetic={"angle": 0.0})
+    bpm = BeamPositionMonitor(name="BPM2", machine_area="S", subelement="B1",
+                              physical={"length": 0.0, "middle": [0, 0, 1.0]})
+    end = Marker(name="END", machine_area="S", physical={"middle": [0, 0, 2.0]})
+    with pytest.warns(UserWarning, match="cannot split a Dipole"):
+        elements = section(b, bpm, end).to_cheetah().elements
+    assert [e.name for e in elements[:2]] == ["B1", "BPM2"]
+
+
+def test_cheetah_follows_a_sideways_step_in_the_layout_with_a_patch_if_asked():
+    """As the Bmad writer's patch: a line stepped 2 mm sideways leaves a beam on the old axis at -2 mm.
+    Off by default, as Cheetah tracked before."""
+    cheetah = pytest.importorskip("cheetah")
+    if not hasattr(cheetah, "Patch"):
+        pytest.skip("Cheetah < 0.8.5 has no Patch")
+    import torch
+
+    from laura.models.element import Marker
+
+    f64 = torch.float64
+    q1 = Quadrupole(name="Q1", machine_area="S", physical={"length": 0.4, "middle": [0, 0, 1.0]},
+                    magnetic={"k1l": 0.0})
+    q2 = Quadrupole(name="Q2", machine_area="S", physical={"length": 0.4, "middle": [0.002, 0, 2.0]},
+                    magnetic={"k1l": 0.0})
+    end = Marker(name="END", machine_area="S", physical={"middle": [0.002, 0, 3.0]})
+    line = section(q1, q2, end)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert not any(isinstance(e, cheetah.Patch) for e in line.to_cheetah().elements)
+        line.cheetah_patches = True
+        segment = line.to_cheetah()
+    assert [type(e).__name__ for e in segment.elements[:3]] == ["Quadrupole", "Patch", "Quadrupole"]
+    beam = cheetah.ParticleBeam.from_parameters(
+        num_particles=10, energy=torch.tensor(1e8, dtype=f64), sigma_x=torch.tensor(1e-9, dtype=f64),
+        sigma_px=torch.tensor(1e-12, dtype=f64), dtype=f64,
+    )
+    assert float(segment.track(beam).mu_x) == pytest.approx(-2e-3, abs=1e-9)
+
+
+@pytest.mark.parametrize("kind, native_kind, length", [
+    ("Valve", "Device", 0.3),  # was a Drift (xtrack >= 0.114.1)
+    ("BeamPositionMonitor", "BeamStatsMonitor", 0.0),  # was a BeamPositionMonitor
+])
+def test_xsuite_keeps_the_offset_of_passive_hardware(kind, native_kind, length):
+    """Passive hardware becomes an Xtrack element that can be misaligned."""
+    xt = pytest.importorskip("xtrack")
+    if not hasattr(xt, native_kind):
+        pytest.skip(f"xtrack has no {native_kind}")
+    from laura.models import element
+
+    hardware = getattr(element, kind)(name="v", machine_area="S",
+                  physical={"s": 0.5, "length": length, "error": {"position": {"x": 1e-3, "y": -2e-3}}})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        native = section(hardware).to_xsuite(beam_length=1, save=False)["v"]
+    assert isinstance(native, getattr(xt, native_kind))
+    assert (native.shift_x, native.shift_y) == pytest.approx((1e-3, -2e-3))
