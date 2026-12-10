@@ -71,6 +71,7 @@ class PlasmaTranslator(BaseElementTranslator):
             for param in self.simulation.required_attrs.get(
                 self.simulation.wakefield_model, []
             )
+            if getattr(self, param) is not None
         }
         elemdict = modeldict | commondict | {"density": self._wake_t_density()}
         if self.plasma.ionizable:
@@ -253,7 +254,7 @@ class PlasmaLensTranslator(PlasmaTranslator):
                 {
                     self._convert_keyword_wake_t(param): getattr(self, param)
                     for param in self.simulation.required_attrs.get(model, [])
-                    if not param.startswith("laser_")
+                    if not param.startswith("laser_") and getattr(self, param) is not None
                 }
             )
             kwargs.update(wakefield_model=model, density=self._wake_t_density())

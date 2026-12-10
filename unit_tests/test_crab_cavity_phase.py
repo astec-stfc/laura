@@ -114,3 +114,33 @@ def test_elegant_import_inverts_the_export(cls):
     v = {"hardware_type": cls.__name__, "cavity": {"phase": -PHASE}}
     converted = ElegantLatticeImporter.model_construct()._convert_ele_phase_to_phase(v)
     assert converted["cavity"]["phase"] == pytest.approx(PHASE)
+
+
+@pytest.mark.skipif(which("bdsim") is None, reason="BDSIM is not installed")
+def test_bdsim(cls, tmp_path):
+    """BDSIM's ``rfx`` needs a length; 10 cm is one slice at 400 MHz."""
+    pytest.importorskip("ROOT")
+    import pybdsim
+    from pybdsim.Beam import Beam
+
+    element = cavity(cls)
+    element.physical.length = 0.1
+    end = Marker(name="M1", machine_area="S", physical={"s": 0.5, "length": 0.0})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        lattice = section(element, end)
+    lattice.directory = str(tmp_path)
+    beam = Beam("e-", np.hypot(P0C, 0.51099895e6) / 1e9, "reference")
+    kicks = []
+    for i, dt in enumerate(DT):
+        beam.SetT0(dt)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            lattice.to_bdsim(beam=beam, charge_sign=-1, save=True)
+        subprocess.run(
+            ["bdsim", "--file=line.gmad", "--batch", f"--outfile=out{i}", "--ngenerate=1"],
+            cwd=tmp_path, check=True, capture_output=True,
+        )
+        data = pybdsim.Data.Load(str(tmp_path / f"out{i}.root"))
+        kicks.append(pybdsim.Data.SamplerData(data, "M1").data["xp"][0])
+    assert kicks == pytest.approx(EXPECTED, abs=1e-9)

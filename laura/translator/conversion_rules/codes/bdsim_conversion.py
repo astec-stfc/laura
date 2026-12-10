@@ -33,6 +33,14 @@ class Target(Element):
         Element.__init__(self, name, "target", l=l, material=material, **kwargs)
 
 
+class RFX(Element):
+    """gmad's ``rfx``: a transverse electric field, uniform in space and sinusoidal in
+    time, deflecting in x (``tilt`` turns it); pybdsim has no builder for it."""
+
+    def __init__(self, name, l, gradient, **kwargs):
+        Element.__init__(self, name, "rfx", l=l, gradient=gradient, **kwargs)
+
+
 bdsim_conversion_rules = {
     "Dipole": SBend,
     "Solenoid": Solenoid,
@@ -53,7 +61,8 @@ bdsim_conversion_rules = {
     "Wall_Current_Monitor": Drift,
     "Integrated_Current_Transformer": Drift,
     "Faraday_Cup_Monitor": Drift,
-    "RFDeflectingCavity": Drift,
+    "RFDeflectingCavity": RFX,
+    "CrabCavity": RFX,
     "RFCavity": RFCavity,
     "Aperture": RCol,
     "Shutter": Drift,

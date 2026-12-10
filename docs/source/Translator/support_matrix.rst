@@ -539,7 +539,7 @@
      - *drift*
      - ✓
    * - ``Beam_Arrival_Monitor``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - ``Screen``
@@ -548,7 +548,7 @@
      - ✓
      - ✓
    * - ``Beam_Position_Monitor``
-     - ``BeamPositionMonitor``
+     - ``BeamStatsMonitor``
      - ``Marker``
      - ``Monitor``
      - ``Screen``
@@ -557,7 +557,7 @@
      - ✓
      - ✓
    * - ``Bunch_Length_Monitor``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - ``Screen``
@@ -612,7 +612,7 @@
      - ✓
    * - ``CrabCavity``
      - ``CrabCavity``
-     - --
+     - ``RFX``
      - --
      - --
      - --
@@ -674,7 +674,7 @@
      - *drift*
      - ✓
    * - ``Faraday_Cup_Monitor``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - *drift*
@@ -701,7 +701,7 @@
      - ✓
      - ✓
    * - ``Integrated_Current_Transformer``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - *drift*
@@ -779,7 +779,7 @@
      - --
      - ``ActivePlasmaLens``
      - *drift*
-     - *drift*
+     - ✓
      - ✓
    * - ``Quadrupole``
      - ``Quadrupole``
@@ -801,7 +801,7 @@
      - ✓
    * - ``RFDeflectingCavity``
      - ``CrabCavity``
-     - --
+     - ``RFX``
      - ``TDCavity``
      - ``TransverseDeflectingCavity``
      - *drift*
@@ -836,7 +836,7 @@
      - ✓
      - ✓
    * - ``Shutter``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - *drift*
@@ -845,7 +845,7 @@
      - ✓
      - ✓
    * - ``Solenoid``
-     - ``Solenoid``
+     - ``UniformSolenoid``
      - ``Solenoid``
      - ``Solenoid``
      - ``Solenoid``
@@ -890,7 +890,7 @@
      - *drift*
      - ✓
    * - ``Valve``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - *drift*
@@ -926,7 +926,7 @@
      - *drift*
      - ✓
    * - ``Wall_Current_Monitor``
-     - *drift*
+     - ``Device``
      - *drift*
      - *drift*
      - *drift*
