@@ -236,7 +236,6 @@ def test_opal_design_energy_is_kinetic():
     assert float(re.search(r"DESIGNENERGY = ([^,]+)", written).group(1)) == pytest.approx(np.hypot(5.0, 0.51099895) - 0.51099895)
 
 
-
 def test_opal_design_energy_takes_the_section_s_particle(tmp_path, monkeypatch):
     bend = Dipole(name="B", hardware_class="Magnet", machine_area="S", physical={"length": 0.2, "middle": [0, 0, 0.1]},
                   magnetic={"length": 0.2, "k0l": 0.1})
@@ -248,3 +247,14 @@ def test_opal_design_energy_takes_the_section_s_particle(tmp_path, monkeypatch):
         warnings.simplefilter("ignore")
         written = section.to_opal(energy=5.0, particle="proton")
     assert float(re.search(r"DESIGNENERGY = ([^,]+)", written).group(1)) == pytest.approx(np.hypot(5.0, 938.27208816) - 938.27208816)
+
+
+@pytest.mark.parametrize("version, opalx", [
+    ("202210", False), ("2024.1.0", False), ("OPAL-2024.1.0", False), ("2022.1", False),
+    ("1.1.0", True), ("OPALX-1.1.0", True), ("opal-x", True), ("x1.0", True),
+])
+def test_is_opalx_reads_classic_dotted_versions_as_classic(version, opalx):
+    """Classic OPAL's dotted tags (2024.1.0, the simcodes image) used to read as OPAL-X, switching solenoid KS units."""
+    solenoid = translate(Solenoid(name="SOL", machine_area="S", physical={"length": 0.2}, magnetic={"length": 0.2}))
+    solenoid.opal_version = version
+    assert solenoid.is_opalx() is opalx

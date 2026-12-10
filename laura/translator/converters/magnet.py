@@ -1,4 +1,6 @@
+import re
 from copy import deepcopy
+from functools import cache
 from typing import ClassVar, Dict, Optional, Union
 from warnings import warn
 
@@ -1126,6 +1128,24 @@ class DecapoleTranslator(MagnetTranslator):
         return string + ";\n"
 
 
+@cache
+def ocelot_field_map_solenoid() -> type | None:
+    """
+    A ``Solenoid`` that :meth:`SectionLatticeTranslator.to_ocelot` has tracked by
+    ``RungeKuttaOcelotTM`` through its ``mag_field``, as an Ocelot lattice picks a map
+    per element class; None before Ocelot 26, which has neither (SIMBA <= 0.7.2 pins
+    ocelot-desy 25.06).
+    """
+    from ocelot.cpbd.elements import Solenoid
+    from ocelot.cpbd.transformations import runge_kutta
+
+    if not hasattr(runge_kutta, "RungeKuttaOcelotTM"):
+        return None
+
+    # named so a saved lattice file writes it as the hard-edge Solenoid it holds
+    return type("Solenoid", (Solenoid,), {"__doc__": "A Solenoid tracked through its mag_field."})
+
+
 class SolenoidTranslator(BaseElementTranslator):
     """
     Translator class for converting a :class:`~laura.models.element.Solenoid` element instance into a string or
@@ -1185,10 +1205,73 @@ class SolenoidTranslator(BaseElementTranslator):
         self._check_rigidity("MAD-X")
         return super().to_madx(at=at)
 
-    def to_xsuite(self, beam_length: int, Brho: float = 0.0) -> tuple:
+    def to_xsuite(self, beam_length: int, Brho: float = 0.0, field_maps: bool = False) -> tuple | list:
+        """A hard-edge ``UniformSolenoid``, or with ``field_maps`` its field map (:meth:`_xsuite_field_map`)."""
         self.Brho = Brho or self.Brho
         self._check_rigidity("Xsuite")
-        return super().to_xsuite(beam_length)
+        pieces = self._xsuite_field_map() if field_maps else None
+        return pieces or super().to_xsuite(beam_length)
+
+    def _on_axis_map(self, code: str) -> tuple | None:
+        """
+        ``(z, bz)``: the on-axis field map (``simulation.field_definition``,
+        ``1DMagnetoStatic``) placed from the field reference position, z from the
+        element's entrance, and scaled to ``field_amplitude`` [T] at its peak. What
+        runs past the element is warned of, as ``code`` cuts it off. None without one.
+        """
+        self.start_write()
+        field = self.simulation.field_definition
+        field_type = getattr(field, "field_type", None)
+        field_type = field_type.decode() if isinstance(field_type, bytes) else field_type
+        if field_type != "1DMagnetoStatic":
+            return None
+        length = self.physical.length
+        offset = self.get_field_reference_position()[2] - np.asarray(self.physical.start.array)[2]
+        z = np.asarray(field.z_values, dtype=float) + offset
+        bz = np.asarray(field.Bz.value.val, dtype=float)
+        bz = bz / np.abs(bz).max() * float(self.resolve(self.magnetic.field_amplitude))
+        outside = (z < -1e-9) | (z > length + 1e-9)
+        if np.abs(bz[outside]).max(initial=0.0) > 0.01 * np.abs(bz).max():
+            warn(
+                f"{self.name}: its field map runs past the element, which {code} cuts off; "
+                "lengthen the element to cover the map."
+            )
+        return z, bz
+
+    def _xsuite_field_map(self) -> list | None:
+        """
+        :meth:`_on_axis_map` as one ``xt.SplineBoris`` (xtrack >= 0.106) per map
+        interval, which Xsuite expands off axis, fringes included. None without a map.
+        """
+        import xtrack as xt
+
+        placed = self._on_axis_map("Xsuite") if hasattr(xt, "SplineBoris") else None
+        if placed is None:
+            return None
+        z, bz = placed
+        length = self.physical.length
+        outside = (z < -1e-9) | (z > length + 1e-9)
+        knots = np.unique(np.concatenate(([0.0, length], z[~outside])))
+        values = np.interp(knots, z, bz, left=0.0, right=0.0)
+        slopes = np.gradient(values, knots)
+        zero = xt.Spline4(0.0, 0.0, 0.0, 0.0, 0.0)
+        pieces = []
+        for i, (s0, s1) in enumerate(zip(knots, knots[1:])):
+            h = s1 - s0
+            b0, b1, d0, d1 = values[i], values[i + 1], slopes[i], slopes[i + 1]
+            spline = xt.Spline4(
+                val_start=b0, der_start=d0, val_end=b1, der_end=d1,
+                mean=(b0 + b1) / 2 + (d0 - d1) * h / 12,  # a cubic Hermite's mean
+            )
+            c0 = (6 * (b1 - b0) / h - 4 * d0 - 2 * d1) / h
+            c1 = (-6 * (b1 - b0) / h + 2 * d0 + 4 * d1) / h
+            gradient = xt.Spline4(-d0 / 2, -c0 / 2, -d1 / 2, -c1 / 2, -(b1 - b0) / (2 * h))
+            name = self.name if i == 0 else f"{self.name}_{i}"
+            steps = max(1, int(np.ceil(h / 1e-3)))  # Boris steps of at most a millimetre
+            pieces.append((name, xt.SplineBoris, {
+                "bs": spline, "bx": (zero, gradient), "by": (zero, zero), "length": h, "n_steps": steps,
+            }))
+        return pieces
 
     def to_elegant(self) -> str:
         text = super().to_elegant()
@@ -1203,13 +1286,46 @@ class SolenoidTranslator(BaseElementTranslator):
         length = self.magnetic.length or 1.0
         return self.resolve(self.magnetic.ks) / (length * 2 * self.Brho)
 
-    def to_ocelot(self, Brho: float = 0.0) -> object:
+    def to_ocelot(self, Brho: float = 0.0, field_maps: bool = False) -> object:
+        """A hard-edge ``Solenoid``, or with ``field_maps`` one tracked through its field map
+        (:meth:`_ocelot_field_map`)."""
         self.Brho = Brho or self.Brho
         self._check_rigidity("OCELOT")
         obj = super().to_ocelot()
         if self.Brho:
             obj.k = self._half_ks()
-        return obj
+        return (self._ocelot_field_map(obj) if field_maps else None) or obj
+
+    def _ocelot_field_map(self, hard_edge) -> object | None:
+        """
+        ``hard_edge`` as an :func:`ocelot_field_map_solenoid`, tracked by Runge-Kutta
+        through :meth:`_on_axis_map` expanded off axis to first order, ``B_r = -r Bz' / 2``,
+        fringes included. Its ``k`` stays the hard edge's, for Ocelot's linear optics.
+        None without a map, or before Ocelot 26 (warned).
+        """
+        placed = self._on_axis_map("OCELOT")
+        if placed is None:
+            return None
+        cls = ocelot_field_map_solenoid()
+        if cls is None:
+            warn(f"{self.name}: Ocelot before 26 cannot track a field map; written as a hard edge.")
+            return None
+        from scipy.interpolate import CubicSpline
+
+        z, bz = placed
+        spline = CubicSpline(z, bz * (np.sign(self.Brho) or 1.0))
+        slope = spline.derivative()
+        dx, dy = self.dx, self.dy  # Runge-Kutta sees the offset only in the field
+
+        def mag_field(x, y, s):
+            inside = (s >= z[0]) & (s <= z[-1])
+            radial = -0.5 * np.where(inside, slope(s), 0.0)
+            return radial * (x - dx), radial * (y - dy), np.where(inside, spline(s), 0.0) + 0.0 * x
+
+        length = hard_edge.l
+        # Ocelot gives each physics-process slice as many; scale per slice if slow
+        steps = max(200, int(np.ceil(length / 2.5e-4)))
+        return cls(l=length, k=hard_edge.k, eid=hard_edge.id, mag_field=mag_field, npoints=steps)
 
     def to_cheetah(self, Brho: float = 0.0) -> object:
         from torch import float64, tensor
@@ -1431,13 +1547,14 @@ class SolenoidTranslator(BaseElementTranslator):
         """
         Whether :attr:`~opal_version` refers to OPAL-X rather than classic OPAL.
 
-        Classic OPAL releases are dated (``202210``); anything that does not
-        parse as such a date is treated as OPAL-X.
+        Classic OPAL releases are dated (``202210``, ``2024.1.0``, ``OPAL-2024.1.0``);
+        anything not starting with such a year is treated as OPAL-X
+        (``1.1.0``, ``OPALX-1.1.0``).
         """
         version = str(self.opal_version or "").strip().lower()
         if version.startswith("x") or "opalx" in version or "opal-x" in version:
             return True
-        return not version.isdigit()
+        return re.match(r"(opal-?)?20\d\d", version) is None
 
     def _sheet_radius(self, code: str) -> float | None:
         """None with a field map; else ``coil_radius``, at least ``code``'s
@@ -1752,6 +1869,13 @@ class CorrectorTranslator(BaseElementTranslator):
     def vangle(self) -> Union[float, str]:
         """Vertical kick angle [rad] (`magnetic.vertical_kick`)."""
         return self.magnetic.vertical_kick
+
+    def to_slipstream(self) -> SlipstreamElement:
+        """``slipstream`` record with the kick angles, which used to be dropped (a drift)."""
+        record = super().to_slipstream()
+        record.kick_x = float(self.resolve(self.hangle) or 0.0)
+        record.kick_y = float(self.resolve(self.vangle) or 0.0)
+        return record
 
     def to_opal(self, sval: float, designenergy: float | None = None) -> str:
         if self.physical.length:

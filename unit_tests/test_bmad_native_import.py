@@ -14,7 +14,7 @@ from pytao import Tao
 from laura.translator.converters.codes import magnetic_orders
 from laura.translator.converters.codes.bmad import BmadLatticeImporter
 from laura.translator.converters.section import SectionLatticeTranslator
-from laura.translator.utils.bmad import bmad_floor_rotation_matrix
+from laura.translator.utils.bmad import bmad_floor_rotation_matrix, preload_bmad_gsl
 
 # Bmad's own variable; pytao already reads it.
 BMAD_DIST = Path(
@@ -74,6 +74,7 @@ def _roundtrip(tmp_path, text, header="", position_mode="floor"):
 
 
 def _tao(path):
+    preload_bmad_gsl(LIBTAO)
     return Tao(lattice_file=str(path), so_lib=str(LIBTAO), noplot=True)
 
 
@@ -946,6 +947,7 @@ def test_the_exported_wake_tracks_the_way_the_modes_it_came_from_do(
             '&tao_beam_init\n ix_universe = 1\n beam_saved_at = "*"\n'
             f" beam_init%position_file = '{beam}'\n/\n"
         )
+        preload_bmad_gsl(LIBTAO)
         tao = Tao(init_file=str(init), so_lib=str(LIBTAO), noplot=True)
         tao.cmd("set global track_type = beam")
         pz = np.array(tao.bunch1("1@0>>1", coordinate="pz", which="model", ix_bunch=1))
@@ -1007,6 +1009,32 @@ def test_the_exported_wake_tracks_the_way_the_modes_it_came_from_do(
     assert from_table == pytest.approx(from_modes, rel=1e-6)
     assert track(piped) == pytest.approx(from_modes, rel=1e-6)
     assert from_modes[0] < 0.0
+
+
+def test_a_z_long_wake_comes_back_as_the_wake_that_was_exported(
+    tmp_path, monkeypatch
+):
+    """LAURA writes tabulated wakes as Bmad ``z_long``; reading them back is exact."""
+    from laura.models.element_list import SectionLattice
+
+    element = _wake_model(tmp_path)["C1"]
+    section = SectionLattice(
+        name="L", order=["C1"], elements=[element], geometry="open"
+    )
+    monkeypatch.chdir(tmp_path)
+    exported = _write(
+        tmp_path, _WAKE_HEADER + _to_bmad(section, particle="Electron"), "zl.bmad"
+    )
+    assert "z_long" in (tmp_path / element.simulation.wakefield_definition.filename).read_text()
+
+    before = element.simulation.wakefield_definition
+    after = _elements(exported, position_mode="s")["C1"].simulation.wakefield_definition
+
+    assert after.field_type == "LongitudinalWake"
+    assert after.reference_length == pytest.approx(before.reference_length)
+    assert after.z.value.val == pytest.approx(before.z.value.val, abs=1e-15)
+    # Tao pipes ~10 significant digits
+    assert after.Wz.value.val == pytest.approx(before.Wz.value.val, rel=1e-8)
 
 
 def test_a_wake_on_a_pipe_is_imported_as_a_wakefield(tmp_path):
