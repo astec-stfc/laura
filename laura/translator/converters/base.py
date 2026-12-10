@@ -21,6 +21,7 @@ from ..converters import (
     keyword_conversion_rules_bmad,
     keyword_conversion_rules_cheetah,
     keyword_conversion_rules_elegant,
+    keyword_conversion_rules_fbpic,
     keyword_conversion_rules_genesis,
     keyword_conversion_rules_madx,
     keyword_conversion_rules_ocelot,
@@ -28,7 +29,6 @@ from ..converters import (
     keyword_conversion_rules_pals,
     keyword_conversion_rules_wake_t,
     keyword_conversion_rules_xsuite,
-    keyword_conversion_rules_fbpic,
     type_conversion_rules,
     type_conversion_rules_bmad,
     type_conversion_rules_elegant,
@@ -869,7 +869,10 @@ class BaseElementTranslator(PhysicalBaseElement):
         wake = self._rftrack_wake_args()
         if wake is not None and not self.physical.length:
             # zero-length elements apply no wake, so it rides on a short Drift after them
-            obj = [*(obj if isinstance(obj, list) else [obj]), get_rftrack().Drift(WAKE_HOST_LENGTH)]
+            obj = [
+                *(obj if isinstance(obj, list) else [obj]),
+                get_rftrack().Drift(WAKE_HOST_LENGTH),
+            ]
         for o in obj if isinstance(obj, list) else [obj]:
             o.set_name(self.name)
             self._apply_rftrack_aperture(o)
@@ -957,11 +960,13 @@ class BaseElementTranslator(PhysicalBaseElement):
         if isinstance(wake, str):
             warn(f"RF-Track: wake of {self.name} dropped (file not read)")
             return None
+        wake._warn_dropped_wake("RF-Track")
         if not length:
-            # once, on the WAKE_HOST_LENGTH Drift that to_rftrack puts after the element
             return fields_rftrack.wakefield_1d_args(wake, factor=1 / WAKE_HOST_LENGTH)
         if getattr(wake, "reference_length", None):
-            return fields_rftrack.wakefield_1d_args(wake, factor=1 / wake.reference_length)
+            return fields_rftrack.wakefield_1d_args(
+                wake, factor=1 / wake.reference_length
+            )
         n_cells = getattr(getattr(self, "cavity", None), "n_cells", None) or 1
         return fields_rftrack.wakefield_1d_args(wake, factor=n_cells / length)
 
@@ -1076,6 +1081,7 @@ class BaseElementTranslator(PhysicalBaseElement):
             length=self.physical.length,
             z_m=self.physical.start.z,
         )
+
     def to_fbpic(self) -> object:
         """
         Generates a FBPIC object based on the element's properties and type.
@@ -1312,7 +1318,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         obj = self._bdsim_type(section_aperture)
         keywords = self._bdsim_keywords(obj, section_aperture)
         obj, keywords = magnet_frame_workaround(obj, keywords, integrator_set)
-        return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
+        return obj(
+            **self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set)
+        )
 
     _KEYWORD_STRIP_PREFIXES = [
         "",
@@ -2019,7 +2027,9 @@ class BaseElementTranslator(PhysicalBaseElement):
                 rolled=False,
                 chord=sagitta(length, angle),
             )
-            ends.append(np.array([offset[0], rotation[1], offset[1], -rotation[0], 0.0, 0.0]))
+            ends.append(
+                np.array([offset[0], rotation[1], offset[1], -rotation[0], 0.0, 0.0])
+            )
         return -ends[0], ends[1]
 
     @property
@@ -2163,6 +2173,28 @@ class BaseElementTranslator(PhysicalBaseElement):
             except Exception:
                 return False
         return True
+
+    @property
+    def _reference_length(self) -> float | None:
+        """Length of structure the wake table covers [m], if it says so."""
+        return getattr(self.simulation.wakefield_definition, "reference_length", None) or None
+
+    @property
+    def wake_weight(self) -> float:
+        """
+        How many times the wake table is applied over this element, in every code:
+        ``length / reference_length`` for a table over that length of structure
+        (a fraction for a per-module table on each of its cavities, as Ocelot
+        spreads one over the module), else once per cell.
+
+        Returns
+        -------
+        float
+            The number of wake tables this element adds up to.
+        """
+        if self._reference_length:
+            return self.physical.length / self._reference_length
+        return getattr(getattr(self, "cavity", None), "n_cells", None) or 1
 
     def _bmad_sr_wake(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """

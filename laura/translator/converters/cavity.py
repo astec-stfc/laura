@@ -274,25 +274,11 @@ class RFCavityTranslator(BaseElementTranslator):
             e_max_v_per_m=self.field_amplitude,
             frequency_hz=self.cavity.frequency,
             n_cells=self.get_cells() or 0,
-            # elegant's own PHASE convention ("all phases are +90 degrees",
-            # see to_elegant()'s own comment), not LAURA's native
-            # off-crest-is-zero self.phase -- ready for slipstream's
-            # ElementSpec.phase_rad = phase_deg * pi/180 unconverted, the
-            # exact convention parse_elegant_lattice already assumes.
             phase_deg=-self.phase if deflector else 90.0 - self.phase,
-            # ASTRA's/Injector's own convention instead (self.phase verbatim,
-            # off-crest-is-zero) -- confirmed directly against
-            # Injector.from_astra's own cavity construction (injector.py:595,
-            # Auto_phase=T reads ASTRA's own Phi straight into phase_deg with
-            # no transform at all -- a different convention than elegant's).
             injector_phase_deg=self.phase,
             crest_deg=self.cavity.crest,
             voltage_v=self.field_amplitude if deflector else self.voltage,
             cell_length=self.cavity.cell_length or 0.0,
-            # Same overrides to_elegant() applies: elegant's own N_KICKS
-            # convention is 3 per physical cell, and a TravellingWave
-            # structure forces elegant's TW1 body-focus model regardless of
-            # the raw (standing-wave-default) "SRS" simulation setting.
             n_kicks=3 * self.get_cells() if (self.get_cells() or 0) > 1 else 1,
             change_p0=bool(self.simulation.change_p0),
             end1_focus=bool(self.simulation.end1_focus),
@@ -419,8 +405,8 @@ class RFCavityTranslator(BaseElementTranslator):
                         else abs(1e-3 / (np.sqrt(2)) * value)
                     )
 
-                if key == "wakefile":
-                    value = value
+                if key == "cell_length" and etype == "rfcw":
+                    value = self.physical.length / self.wake_weight
 
                 if key == "body_focus_model" and not self.length:
                     continue
