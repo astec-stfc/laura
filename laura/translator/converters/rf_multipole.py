@@ -93,11 +93,11 @@ class RFMultipoleTranslator(BaseElementTranslator):
         properties = {
             "voltage": self.resolve(self.simulation.field_amplitude),
             "frequency": self.simulation.frequency,
-            "lag": self.resolve(self.simulation.phase),
+            "phase": np.radians(self.resolve(self.simulation.phase) or 0.0),
             "knl": list(self.simulation.knl),
             "ksl": list(self.simulation.ksl),
-            "pn": list(self.simulation.pnl),
-            "ps": list(self.simulation.psl),
+            "phase_n": list(np.radians(self.simulation.pnl)),
+            "phase_s": list(np.radians(self.simulation.psl)),
         }
         return self.name, RFMultipole_xs, properties
 

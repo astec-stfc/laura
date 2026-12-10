@@ -34,9 +34,12 @@ for element in elements[:3]:
     print(" ", json.dumps(element))
 
 try:
-    from impactx import elements as impactx_elements
+    import impactx  # noqa: F401
 except ImportError:
     print("ImpactX is not installed")
 else:
-    line = impactx_elements.KnownElementsList.from_dicts(elements)
+    from laura.translator.conversion_rules.codes.impactx_conversion import lattice
+
+    # a KnownElementsList; lattice() turns each LinearMap's R into the AMReX matrix from_dicts needs
+    line = lattice(elements)
     print(f"ImpactX read {len(line)} elements")

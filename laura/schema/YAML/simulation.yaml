@@ -525,6 +525,57 @@ classes:
           allows a coarser longitudinal grid at the cost of a more expensive
           step.
         ifabsent: "true"
+      ion_motion:
+        range: boolean
+        description: >-
+          Whether the plasma ions move in the wake rather than forming a fixed
+          background. Matters for dense or long-duration drivers, where the
+          ions collapse onto the axis. Applies to Wake-T's quasi-static models.
+        ifabsent: "false"
+      ion_mass:
+        range: float
+        description: >-
+          Mass of the plasma ions [kg], with ion_motion. Defaults to the
+          proton mass (a hydrogen plasma).
+        minimum_value: 0.0
+        unit:
+          ucum_code: kg
+      free_electrons_per_ion:
+        range: integer
+        description: >-
+          Electrons freed from each plasma ion, i.e. its ionization level, so
+          that the ion density is density / free_electrons_per_ion.
+        ifabsent: int(1)
+        minimum_value: 1
+      use_adaptive_grids:
+        range: boolean
+        description: >-
+          Whether the wakefields acting on each bunch are computed on a finer
+          grid that follows the bunch, rather than on the plasma grid. Resolves
+          narrow witness bunches without refining the whole box. Applies to
+          Wake-T's quasi-static models.
+        ifabsent: "false"
+      adaptive_grid_n_radial:
+        range: integer
+        description: Number of radial points in each adaptive grid, with use_adaptive_grids.
+        ifabsent: int(16)
+        minimum_value: 1
+      adaptive_grid_r_max:
+        range: float
+        description: >-
+          Radial extent of each adaptive grid [m], with use_adaptive_grids;
+          if unset, it follows the bunch, covering its outermost particle.
+        minimum_value: 0.0
+        unit:
+          ucum_code: m
+      adaptive_grid_r_lim:
+        range: float
+        description: >-
+          Upper limit on the radial extent of an adaptive grid that follows its
+          bunch [m]; particles beyond it see the plasma-grid fields.
+        minimum_value: 0.0
+        unit:
+          ucum_code: m
 
   TwissMatchSimulationElement:
     is_a: SimulationElement

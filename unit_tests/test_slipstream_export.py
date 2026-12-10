@@ -91,3 +91,34 @@ def test_other_elements_are_plain_drifts():
                  if r.name == "M1"]
     assert record.length == 0.0
     assert record.k1 == record.angle == record.voltage_v == 0.0
+
+
+def test_misalignment_reaches_the_record():
+    """dx/dy/tilt were in the record but never filled."""
+    error = {"position": {"x": 1e-3, "y": -2e-3}, "rotation": {"psi": 0.01}}
+    (record,) = [r for r in records(quad(name="Q1", s=0.5, error=error)) if r.name == "Q1"]
+    assert (record.dx, record.dy, record.tilt) == pytest.approx((1e-3, -2e-3, 0.01))
+
+
+def test_correctors_carry_their_kicks():
+    from laura.models.element import CombinedCorrector, HorizontalCorrector
+
+    hc = HorizontalCorrector(name="H1", machine_area="S", magnetic={"magnetic_length": 0.1, "horizontal_kick": 2e-3})
+    cc = CombinedCorrector(name="C2", machine_area="S",
+                           magnetic={"magnetic_length": 0.1, "horizontal_kick": 4e-3, "vertical_kick": 5e-3})
+    h, c = (translate_elements([e])[e.name].to_slipstream() for e in (hc, cc))
+    assert (h.kick_x, h.kick_y) == (2e-3, 0.0)
+    assert (c.kick_x, c.kick_y) == (4e-3, 5e-3)
+
+
+def test_rf_records_take_elegants_conventions():
+    """CELL_LENGTH for the wake scaling; a deflector's PHASE and VOLTAGE as to_elegant() writes them for RFDF."""
+    from laura.models.element import RFDeflectingCavity
+
+    cavity = translate_elements([travelling_wave()])["C1"].to_slipstream()
+    assert cavity.cell_length == 0.3 and cavity.phase_deg == 80.0
+    tdc = RFDeflectingCavity(name="T1", machine_area="S", physical={"length": 0.5},
+                             cavity={"frequency": 3e9, "phase": 10.0, "n_cells": 9},
+                             simulation={"field_amplitude": 5e6})
+    record = translate_elements([tdc])["T1"].to_slipstream()
+    assert (record.phase_deg, record.voltage_v) == (-10.0, 5e6)

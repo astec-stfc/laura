@@ -88,3 +88,6 @@ class SlipstreamElement:
     aperture_radius_m: float = 0.0
     aperture_horizontal_m: float = 0.0
     aperture_vertical_m: float = 0.0
+    kick_x: float = 0.0
+    kick_y: float = 0.0
+    cell_length: float = 0.0
