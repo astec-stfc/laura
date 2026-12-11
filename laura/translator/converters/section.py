@@ -2071,10 +2071,19 @@ class SectionLatticeTranslator(SectionLattice):
         elem_dict = self._translate()
         csrtrackstr = "io_path{logfile = log.txt}\nlattice{\n"
         lastelem = list(elem_dict.values())[-1]
+        # A CSRTrack screen spans [z, z + 1e-6]; two beam outputs at the same place (or one at the end screen's
+        # place) would give a section of negative length, which CSRTrack rejects ("error in lattice").
+        screen_length = 1e-6
+        end_z = lastelem.physical.end.z
+        last_screen_z = None
         for e in elem_dict.values():
             key = e.hardware_type.lower()
             if writes_beam(e, self.beam_outputs) and e is not lastelem:
                 key = "screen"
+                z = e.physical.middle.z
+                if (last_screen_z is not None and z < last_screen_z + screen_length) or z > end_z - screen_length:
+                    continue
+                last_screen_z = z
             elif key == "screen":
                 continue
             if key in counter:
