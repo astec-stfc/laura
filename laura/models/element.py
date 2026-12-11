@@ -1050,6 +1050,15 @@ class Plasma(PhysicalBaseElement, _PlasmaBase):
         "plasma": PlasmaElement,
     }
 
+    @property
+    def length(self) -> float:
+        """The plasma's physical length [m]; named explicitly because a laser's field map has a ``length`` too."""
+        return self.physical.length
+
+    @length.setter
+    def length(self, value: float) -> None:
+        self.physical.length = value
+
     def model_post_init(self, __context: Any) -> None:
         super().model_post_init(__context)
         self._check_profile_fits()
