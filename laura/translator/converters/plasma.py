@@ -26,6 +26,15 @@ class PlasmaTranslator(BaseElementTranslator):
     laser: LaserElement | None
     """Laser element."""
 
+    @property
+    def length(self) -> float:
+        """The plasma's physical length [m]; named explicitly because a laser's field map has a ``length`` too."""
+        return self.physical.length
+
+    @length.setter
+    def length(self, value: float) -> None:
+        self.physical.length = value
+
     def to_wake_t(self) -> Any:
         """
         Create a Wake-T plasma element object based on the attributes of this element.
