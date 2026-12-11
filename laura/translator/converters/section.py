@@ -1,7 +1,7 @@
 import json
 from copy import deepcopy
 from textwrap import wrap
-from typing import TYPE_CHECKING, Any, Dict, Literal, Optional, List
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 from warnings import warn
 
 import numpy as np
@@ -40,6 +40,7 @@ from ..utils.functions import (
     functional_fields,
     madx_functional_definitions,
     sanitize_string,
+    writes_beam,
 )
 from ..utils.pals import (
     PalsBeamLine,
@@ -64,14 +65,14 @@ from .codes import (
     madx_unsupported,
     ocelot_unsupported,
     opal_unsupported,
-    slipstream_unsupported,
     pals_unsupported,
     rftrack_unsupported,
+    slipstream_unsupported,
     wake_t_unsupported,
     xsuite_unsupported,
 )
-from .codes.slipstream import SlipstreamElement
 from .codes.gpt import GptCcs, GptDtMinT, GptZMinMax
+from .codes.slipstream import SlipstreamElement
 from .converter import translate_elements
 from .diagnostic import DiagnosticTranslator
 from .magnet import MagnetTranslator, SolenoidTranslator, ocelot_field_map_solenoid
@@ -215,6 +216,10 @@ class SectionLatticeTranslator(SectionLattice):
     """Flag to use travelling-wave focusing for TravellingWave cavities;
     see :attr:`~laura.translator.converters.cavity.RFCavityTranslator.tw_focusing`."""
 
+    beam_outputs: bool = True
+    """Dump the beam distribution at each screen, marker and wire scanner, see
+    :func:`~laura.translator.utils.functions.writes_beam`; off, only at the end."""
+
     cheetah_tracking_method: Literal["auto", "linear", "second_order"] = "auto"
     """Tracking method for Cheetah's drifts, quadrupoles, dipoles and (as ``drift_kick_drift``
     for ``second_order``) transverse deflecting cavities. ``second_order`` is
@@ -292,6 +297,7 @@ class SectionLatticeTranslator(SectionLattice):
             master_lattice=self.master_lattice,
             directory=self.directory,
             verbose=self.verbose,
+            beam_outputs=self.beam_outputs,
         )
 
     @staticmethod
@@ -1000,10 +1006,7 @@ class SectionLatticeTranslator(SectionLattice):
                 w.ccs = element.ccs  # model_post_init resets ccs to the origin
                 fulltext += w.to_gpt(Brho, **kwargs)
             ccs = deepcopy(element.ccs)
-            if (
-                element.hardware_class.lower() == "diagnostic"
-                or element.hardware_type.lower() == "marker"
-            ):
+            if writes_beam(element, self.beam_outputs):
                 # a screen's z is measured from the origin of the ccs it is written in
                 relpos = list(element.physical.middle.model_dump().values())
                 if ccs.name != "wcs":
@@ -2067,15 +2070,28 @@ class SectionLatticeTranslator(SectionLattice):
         counter = {k: 1 for k in headers}
         elem_dict = self._translate()
         csrtrackstr = "io_path{logfile = log.txt}\nlattice{\n"
+        lastelem = list(elem_dict.values())[-1]
+        # A CSRTrack screen spans [z, z + 1e-6]; two beam outputs at the same place (or one at the end screen's
+        # place) would give a section of negative length, which CSRTrack rejects ("error in lattice").
+        screen_length = 1e-6
+        end_z = lastelem.physical.end.z
+        last_screen_z = None
         for e in elem_dict.values():
             key = e.hardware_type.lower()
+            if writes_beam(e, self.beam_outputs) and e is not lastelem:
+                key = "screen"
+                z = e.physical.middle.z
+                if (last_screen_z is not None and z < last_screen_z + screen_length) or z > end_z - screen_length:
+                    continue
+                last_screen_z = z
+            elif key == "screen":
+                continue
             if key in counter:
                 csrtrackstr += e.to_csrtrack(n=counter[key])
                 e._warn_dropped_misalignment("CSRTrack", set())
                 counter[key] += 1
-            elif e.hardware_class != "Diagnostic" and self.verbose:
+            elif e.hardware_class not in ("Diagnostic", "Marker") and self.verbose:
                 warn(f"Element of type {e.hardware_type} not supported for CSRTrack")
-        lastelem = list(elem_dict.values())[-1]
         lastscreen = self._end_screen(
             lastelem,
             "end_screen.csrtrack",
@@ -2265,7 +2281,6 @@ class SectionLatticeTranslator(SectionLattice):
         """
         from pybdsim.Beam import Beam
         from pybdsim.Builder import GmadObject, Machine
-        from pybdsim.Builder import Marker as Marker_bds
         from pybdsim.Options import Options
 
         from ..utils.functions import bdsim_functional_definitions
@@ -2273,6 +2288,7 @@ class SectionLatticeTranslator(SectionLattice):
         self._check_elements_supported("bdsim")
         elem_dict = self._translate(self.create_drifts().values())
         elements = []
+        samplers = set()
         if any(
             q is not None
             for q in [
@@ -2302,7 +2318,10 @@ class SectionLatticeTranslator(SectionLattice):
             if Brho and isinstance(d, RFCavityTranslator):
                 Brho = _bdsim_rigidity_after(built, Brho)
             # a thin multipole with skew terms comes back as several elements
-            elements.extend(built if isinstance(built, list) else [built])
+            built = built if isinstance(built, list) else [built]
+            elements.extend(built)
+            if writes_beam(d, self.beam_outputs):
+                samplers.update(id(b) for b in built)
 
         machine = Machine()
         machine.AddOptions(
@@ -2322,7 +2341,7 @@ class SectionLatticeTranslator(SectionLattice):
                 machine.AddObject(be)
                 continue
             machine.Append(be)
-            if isinstance(be, Marker_bds):
+            if id(be) in samplers:
                 machine.AddSampler(be.name)
         if isinstance(beam, Beam):
             machine.AddBeam(beam)

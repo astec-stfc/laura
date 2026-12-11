@@ -56,10 +56,13 @@ OVERRIDES = {
     ("madx", "Collimator"): f"``rcollimator``/``ecollimator``, {BY_SHAPE}",
     ("xsuite", "Aperture"): f"``LimitRect``/``LimitEllipse``, {BY_SHAPE}",
     ("xsuite", "Collimator"): f"``LimitRect``/``LimitEllipse``, {BY_SHAPE}",
+    **{
+        ("xsuite", t): "``ParticlesMonitor``; ``Marker`` with ``beam_outputs`` off"
+        for t in ("Screen", "Marker", "WireScanner")
+    },
     ("bdsim", "Aperture"): "``RCol``/``ECol``; *drift* with no material",
     ("bdsim", "Collimator"): "``RCol``/``ECol``; *drift* with no material",
     ("bdsim", "RFCavity"): "``RFCavity``, in slices",
-    ("cheetah", "Beam_Position_Monitor"): "``Screen``",
     ("cheetah", "Collimator"): "``Aperture``, with a drift",
     ("ocelot", "Combined_Corrector"): "``Hcor`` + ``Vcor``",
 }

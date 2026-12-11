@@ -68,6 +68,7 @@ def translate_elements(
     master_lattice: str = None,
     directory: str = ".",
     verbose: bool = True,
+    beam_outputs: bool = True,
 ) -> Dict[str, BaseElementTranslator]:
     """
     Function for translating a list of elements into their respective Translator classes.
@@ -82,6 +83,10 @@ def translate_elements(
         Directory to which files will be written.
     verbose: bool
         Print debug messages and warnings.
+    beam_outputs: bool
+        Dump the beam at screens, markers and wire scanners; see
+        :func:`~laura.translator.utils.functions.writes_beam`. The last element, the
+        end of the section, keeps its dump either way.
 
     Returns
     -------
@@ -168,5 +173,8 @@ def translate_elements(
             )
         elem_dict[elem.name].master_lattice = master_lattice
         elem_dict[elem.name].directory = directory
+        elem_dict[elem.name].beam_outputs = beam_outputs
         attach_functional_scope(elem_dict[elem.name], elem.functional_scope)
+    if elem_dict:
+        elem_dict[elem.name].beam_outputs = True  # the section end always dumps
     return elem_dict

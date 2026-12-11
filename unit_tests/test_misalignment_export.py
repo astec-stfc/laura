@@ -423,7 +423,7 @@ def test_cheetah_inlines_a_bpm_inside_a_quadrupole_where_it_sits():
                               physical={"length": 0.0, "middle": [0, 0, 1.1]})
     end = Marker(name="END", machine_area="S", physical={"middle": [0, 0, 2.0]})
     elements = section(q, bpm, end).to_cheetah().elements
-    assert [type(e).__name__ for e in elements[:3]] == ["Quadrupole", "Screen", "Quadrupole"]
+    assert [type(e).__name__ for e in elements[:3]] == ["Quadrupole", "BPM", "Quadrupole"]
     assert [float(elements[0].length), float(elements[2].length)] == pytest.approx([0.3, 0.1])
     assert float(elements[0].k1) == float(elements[2].k1)
     if hasattr(elements[1], "metadata"):  # Cheetah >= 0.8.3

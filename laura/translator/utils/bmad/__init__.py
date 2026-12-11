@@ -52,6 +52,6 @@ __all__ = [
     "bmad_sr_wake_function",
     "sample_bmad_sr_wake",
     "sample_bmad_z_long_wake",
+    "BmadBody",
     "preload_bmad_gsl",
-    "BmadBody"
 ]

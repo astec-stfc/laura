@@ -41,7 +41,12 @@ from ..converters.codes.slipstream import SlipstreamElement
 from ..utils.alignment import arc_point, sagitta, to_frame
 from ..utils.bmad import bmad_misalignment
 from ..utils.fields import FieldMap
-from ..utils.functions import check_value, expand_substitution, sanitize_string
+from ..utils.functions import (
+    check_value,
+    expand_substitution,
+    sanitize_string,
+    writes_beam,
+)
 from ..utils.pals import pals_element_body
 
 _ASTRA_ROTATION_SIGN = {"x": -1.0, "y": -1.0, "z": 1.0}
@@ -176,6 +181,10 @@ class BaseElementTranslator(PhysicalBaseElement):
 
     directory: str = "./"
     """Directory to which lattice/element files will be written."""
+
+    beam_outputs: bool = True
+    """Dump the beam distribution here if :func:`~laura.translator.utils.functions.writes_beam`
+    allows; off, the element is written as a passive marker or drift."""
 
     _bmad_written: Dict[str, Any] = PrivateAttr(default_factory=dict)
     """Attributes the last :meth:`to_bmad` actually wrote; see
@@ -592,11 +601,13 @@ class BaseElementTranslator(PhysicalBaseElement):
                         sanitize_name=True,
                     )
                 else:
-                    obj = Screen_Cheetah(
+                    # Screen, BPM, Marker take no length
+                    obj = self._convert_type_cheetah(self.hardware_type)(
                         name=self.name,
                         sanitize_name=True,
                     )
-                    obj.is_active = True
+                    if isinstance(obj, Screen_Cheetah):
+                        obj.is_active = True
                     return self._cheetah_float64(obj)
             else:
                 raise NotImplementedError(
@@ -668,6 +679,8 @@ class BaseElementTranslator(PhysicalBaseElement):
         properties = {}
         from xtrack.monitors import ParticlesMonitor
 
+        if writes_beam(self, self.beam_outputs):
+            obj = ParticlesMonitor
         if obj == ParticlesMonitor:
             properties = {
                 "num_particles": beam_length,
@@ -784,8 +797,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         self.start_write()
         etype = self._convert_type_genesis(self.hardware_type)
         if "mark" in etype.lower():
+            beam = int(writes_beam(self, self.beam_outputs))
             fld = ", dumpfield = 1" if "photon" in self.hardware_type.lower() else ""
-            return f"{index}{self.name}: {etype} = {{dumpbeam = 1{fld}}};\n"
+            return f"{index}{self.name}: {etype} = {{dumpbeam = {beam}{fld}}};\n"
         terms = [
             f"{key} = {self._flag(value)}"
             for key, value in self._dump_items(
@@ -850,6 +864,7 @@ class BaseElementTranslator(PhysicalBaseElement):
         from ..conversion_rules.codes.rftrack_conversion import (
             WAKE_HOST_LENGTH,
             build_drift,
+            build_screen,
             get_rftrack,
             rftrack_conversion_rules,
             rftrack_volume_conversion_rules,
@@ -857,6 +872,8 @@ class BaseElementTranslator(PhysicalBaseElement):
 
         self.start_write()
         builder = rftrack_conversion_rules.get(self.hardware_type, None)
+        if builder is build_screen and not writes_beam(self, self.beam_outputs):
+            builder = build_drift
         if volume:
             builder = rftrack_volume_conversion_rules.get(self.hardware_type, builder)
         if builder is None:
@@ -908,12 +925,15 @@ class BaseElementTranslator(PhysicalBaseElement):
             WAKE_HOST_LENGTH,
             _format_args,
             repr_drift,
+            repr_screen,
             rftrack_repr_rules,
             rftrack_volume_repr_rules,
         )
 
         self.start_write()
         repr_fn = rftrack_repr_rules.get(self.hardware_type, repr_drift)
+        if repr_fn is repr_screen and not writes_beam(self, self.beam_outputs):
+            repr_fn = repr_drift
         if volume:
             repr_fn = rftrack_volume_repr_rules.get(self.hardware_type, repr_fn)
         result = repr_fn(self, P_Q=P_Q)
@@ -1445,6 +1465,8 @@ class BaseElementTranslator(PhysicalBaseElement):
         converted = self._convert_type(etype, type_conversion_rules_elegant, etype)
         if converted.lower() not in elements_elegant:
             return "drift"
+        if converted == "watch" and not writes_beam(self, self.beam_outputs):
+            return "marker"
         return converted
 
     def _convert_keyword_elegant(self, keyword: str) -> str:
@@ -1503,12 +1525,17 @@ class BaseElementTranslator(PhysicalBaseElement):
     def _convert_type_cheetah(self, etype: str) -> object:
         """Converts the element type to the corresponding Cheetah type using predefined rules."""
         from cheetah.accelerator import Drift as Drift_Che
+        from cheetah.accelerator import Marker as Marker_Che
+        from cheetah.accelerator import Screen as Screen_Che
 
         from ..conversion_rules.codes import cheetah_conversion
 
-        return self._convert_type(
+        converted = self._convert_type(
             etype, cheetah_conversion.cheetah_conversion_rules, Drift_Che
         )
+        if converted is Screen_Che and not writes_beam(self, self.beam_outputs):
+            return Marker_Che
+        return converted
 
     def _convert_keyword_cheetah(self, keyword: str) -> str:
         """Converts a keyword to its corresponding Cheetah keyword using predefined rules."""
@@ -1536,7 +1563,10 @@ class BaseElementTranslator(PhysicalBaseElement):
 
     def _convert_type_opal(self, etype: str) -> str:
         """Converts the element type to the corresponding Opal type; unmapped types become drifts."""
-        return self._convert_type(etype, type_conversion_rules_opal, "drift")
+        converted = self._convert_type(etype, type_conversion_rules_opal, "drift")
+        if converted == "monitor" and not writes_beam(self, self.beam_outputs):
+            return "drift"
+        return converted
 
     def _convert_keyword_opal(self, keyword: str) -> str:
         """Converts a keyword to its corresponding Opal keyword using predefined rules."""

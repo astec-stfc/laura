@@ -40,6 +40,10 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
 
     directory: str = "."
 
+    beam_outputs: bool = True
+    """Passed to each section; see
+    :attr:`~laura.translator.converters.section.SectionLatticeTranslator.beam_outputs`."""
+
     passes: List[LayoutPass] = []
     """Kept only by :meth:`from_layout` with ``multipass=True``."""
 
@@ -253,6 +257,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
         """
         translator = SectionLatticeTranslator.from_section(section)
         translator.directory = self.directory
+        translator.beam_outputs = self.beam_outputs
         if translator.revolution_frequency is None:
             translator.revolution_frequency = self.revolution_frequency
         return translator
@@ -270,6 +275,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
             section.create_drifts().values(),
             master_lattice=self.master_lattice,
             directory=self.directory,
+            beam_outputs=self.beam_outputs,
         )
 
     def _elegant_body(

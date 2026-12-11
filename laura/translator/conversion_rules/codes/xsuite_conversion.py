@@ -1,27 +1,27 @@
 try:
-    from xtrack.beam_elements import Solenoid as Solenoid_xs
     from xtrack.beam_elements import Bend as Bend_xs
-    from xtrack.beam_elements import RBend as RBend_xs
-    from xtrack.beam_elements import DipoleEdge as DipoleEdge_xs
-    from xtrack.beam_elements import Quadrupole as Quadrupole_xs
-    from xtrack.beam_elements import Sextupole as Sextupole_xs
-    from xtrack.beam_elements import Octupole as Octupole_xs
-    from xtrack.beam_elements import Drift as Drift_xs
-    from xtrack.beam_elements import NonLinearLens as NonLinearLens_xs
     from xtrack.beam_elements import Cavity as Cavity_xs
-    from xtrack.beam_elements import UniformSolenoid as UniformSolenoid_xs
-    from xtrack.beam_elements import Multipole as Multipole_xs
+    from xtrack.beam_elements import CrabCavity as CrabCavity_xs
+    from xtrack.beam_elements import DipoleEdge as DipoleEdge_xs
+    from xtrack.beam_elements import Drift as Drift_xs
     from xtrack.beam_elements import Magnet as Magnet_xs
     from xtrack.beam_elements import Marker as Marker_xs
+    from xtrack.beam_elements import Multipole as Multipole_xs
+    from xtrack.beam_elements import NonLinearLens as NonLinearLens_xs
+    from xtrack.beam_elements import Octupole as Octupole_xs
+    from xtrack.beam_elements import Quadrupole as Quadrupole_xs
+    from xtrack.beam_elements import RBend as RBend_xs
     from xtrack.beam_elements import SecondOrderTaylorMap as SecondOrderTaylorMap_xs
-    from xtrack.beam_elements import CrabCavity as CrabCavity_xs
-    from xtrack.monitors import ParticlesMonitor as ParticlesMonitor_xs
+    from xtrack.beam_elements import Sextupole as Sextupole_xs
+    from xtrack.beam_elements import Solenoid as Solenoid_xs
+    from xtrack.beam_elements import UniformSolenoid as UniformSolenoid_xs
     import xtrack.monitors as _xs_monitors
     import xtrack.beam_elements as _xs_elements
 
     # a drift that holds a misalignment, for passive hardware (xtrack >= 0.114.1)
     Device_xs = getattr(_xs_elements, "Device", Drift_xs)
     BeamStatsMonitor_xs = getattr(_xs_monitors, "BeamStatsMonitor", None) or _xs_monitors.BeamPositionMonitor
+
     _XSUITE_AVAILABLE = True
 except ImportError as _err:
     raise ImportError(
@@ -29,18 +29,18 @@ except ImportError as _err:
     ) from _err
 
 from laura.models.element import (
+    CrabCavity,
     Dipole,
-    Quadrupole,
-    Sextupole,
-    Octupole,
-    RFCavity,
     Drift,
-    Solenoid,
-    NonLinearLens,
     Magnet,
     Marker,
     MatrixTransform,
-    CrabCavity,
+    NonLinearLens,
+    Octupole,
+    Quadrupole,
+    RFCavity,
+    Sextupole,
+    Solenoid,
 )
 
 xsuite_conversion_rules_reverse = {
@@ -72,7 +72,7 @@ xsuite_conversion_rules = {
     "Beam_Position_Monitor": BeamStatsMonitor_xs,
     "Beam_Arrival_Monitor": Device_xs,
     "Bunch_Length_Monitor": Device_xs,
-    "Screen": ParticlesMonitor_xs,
+    "Screen": Marker_xs,
     "Marker": Marker_xs,
     "Diagnostic": Marker_xs,
     "WireScanner": Marker_xs,
@@ -103,9 +103,9 @@ xsuite_conversion_rules = {
     "Wiggler": Drift_xs,
     "Charge": Marker_xs,
     "Wakefield": Marker_xs,
-    "Watch_Point": ParticlesMonitor_xs,
+    "Watch_Point": Marker_xs,
     "Laser": Drift_xs,
     "TwissMatch": Drift_xs,
     "MatrixTransform": SecondOrderTaylorMap_xs,
-    "CrabCavity": CrabCavity_xs
+    "CrabCavity": CrabCavity_xs,
 }
