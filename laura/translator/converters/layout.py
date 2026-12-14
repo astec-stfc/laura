@@ -554,7 +554,12 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
                     continue
                 target = sanitize_string(renames.get(element_name, element_name))
                 attribute = bmad_per_pass_attributes[key]
-                settings += f"{target}\\{entry.number}[{attribute}] = {value}\n"
+                # Bmad adds phi0_multipass to the lord's phi0, which is pass 1's
+                try:
+                    offset = float(value) - float(was.get(key) or 0.0)
+                except (TypeError, ValueError):  # functional phases stay expressions
+                    offset = f"({value}) - ({was.get(key) or 0})"
+                settings += f"{target}\\{entry.number}[{attribute}] = {offset}\n"
         if lord_only:
             warn(
                 f"Pass {entry.number} of {entry.section} changes "
