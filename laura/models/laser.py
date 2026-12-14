@@ -38,17 +38,17 @@ class LaserElement(_LaserElementBase):
     @property
     def peak_power(self) -> float | None:
         """
-        Peak power of a Gaussian pulse, ``2*sqrt(ln2/pi) * E / tau_FWHM`` [W];
-        None unless the pulse energy and duration are both positive.
-        With a loaded time profile ``Ex(t)`` it is ``E / integral(Ex**2 dt)``: the
-        power per unit ``Ex**2``, the true peak power when the profile peaks at 1.
+        Peak power [W]: ``2*sqrt(ln2/pi) * E / tau_FWHM`` for a Gaussian pulse, or
+        ``E * max(Ex**2) / integral(Ex**2 dt)`` with a loaded time profile ``Ex(t)``,
+        whatever its units. None unless the pulse energy (and, without a profile,
+        the duration) is positive.
         """
         profile = self.field_definition
         if isinstance(profile, FieldMap):
             if self.pulse_energy is None or self.pulse_energy <= 0:
                 return None
-            t, field = np.asarray(profile.t.value.val), np.asarray(profile.Ex.value.val)
-            return self.pulse_energy / trapezoid(field**2, t)
+            t, ex2 = self.time_profile_squared()
+            return self.pulse_energy * ex2.max() / trapezoid(ex2, t)
         if any(
             p is None or p <= 0 for p in (self.pulse_energy, self.pulse_duration_fwhm)
         ):
@@ -56,6 +56,11 @@ class LaserElement(_LaserElementBase):
         return (
             2 * np.sqrt(np.log(2) / pi) * self.pulse_energy / self.pulse_duration_fwhm
         )
+
+    def time_profile_squared(self) -> tuple[np.ndarray, np.ndarray]:
+        """``(t, Ex**2)`` from the loaded time profile."""
+        profile = self.field_definition
+        return np.asarray(profile.t.value.val), np.asarray(profile.Ex.value.val) ** 2
 
     @computed_field
     @property

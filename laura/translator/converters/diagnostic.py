@@ -63,7 +63,7 @@ class DiagnosticTranslator(BaseElementTranslator):
             String representation of the element for CSRTrack
         """
         middle = self.physical.middle
-        theta = self.physical.global_rotation.theta
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             "quadrupole{\n"
             + self._csrtrack_position(middle, theta, f"screen{n}a")

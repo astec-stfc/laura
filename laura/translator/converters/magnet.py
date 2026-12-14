@@ -421,7 +421,7 @@ class MagnetTranslator(MultipoleStrengthTranslator):
             if self.physical.s is not None
             else ""
         )
-        theta = self.physical.global_rotation.theta
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             f"{s_comment}quadrupole{{\n"
             + self._csrtrack_position(self.physical.start, theta, f"quad{n}a")
@@ -890,7 +890,7 @@ class DipoleTranslator(MultipoleStrengthTranslator):
             if self.physical.s is not None
             else ""
         )
-        theta = self.physical.global_rotation.theta
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             f"{s_comment}dipole{{\n"
             + self._csrtrack_position(self.physical.start, theta - self.e1, f"d{n}a")
@@ -1771,18 +1771,25 @@ class WigglerTranslator(BaseElementTranslator):
                 | keyword_conversion_rules_elegant["general"]
             )
         elif self.laser is not None and self.laser.peak_power:
-            # without a time profile the laser is CW at its Gaussian peak power,
+            # without a time profile the laser is CW at its Gaussian peak power
+            m = self.magnetic
+            periods = int(m.num_periods or round(float(m.length) / float(m.period)))
+            power = self.laser.peak_power
+            profiled = isinstance(self.laser.field_definition, FieldMap)
+            if profiled:
+                # elegant scales the field by the raw profile, so its power is per unit Ex**2
+                power /= self.laser.time_profile_squared()[1].max()
             terms = [
-                f"l = {self.magnetic.length}",
-                f"bu = {self.magnetic.peak_magnetic_field}",
-                f"periods = {self.magnetic.num_periods}",
-                f"n_steps = {20 * self.magnetic.num_periods}",
+                f"l = {m.length}",
+                f"bu = {m.peak_magnetic_field}",
+                f"periods = {periods}",
+                f"n_steps = {20 * periods}",
                 "accuracy = 1e-4",
                 f"laser_wavelength = {self.laser.wavelength}",
-                f"laser_peak_power = {self.laser.peak_power}",
+                f"laser_peak_power = {power}",
                 f"laser_w0 = {self.laser.waist}",
             ]
-            if isinstance(self.laser.field_definition, FieldMap):
+            if profiled:
                 profile = self.generate_field_file_name(
                     self.laser.field_definition, code="elegant"
                 )

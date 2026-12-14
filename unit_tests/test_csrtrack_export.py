@@ -44,3 +44,19 @@ def test_a_rectangular_bend_has_parallel_faces():
         entrance_edge_angle=ANGLE / 2, exit_edge_angle=ANGLE / 2
     )
     assert psi1 == pytest.approx(psi2) == pytest.approx(-math.degrees(ANGLE / 2))
+
+
+def test_faces_downstream_of_a_bend_follow_the_heading():
+    """Sequential placement keeps an element's heading in ``rotation``, not
+    ``global_rotation``: B2 enters at -ANGLE and straightens the beam back to z."""
+    from unit_tests.test_sequential_placement import bend, drift, machine
+
+    m = machine([bend("B1", angle=ANGLE), drift("D1", 1.0), bend("B2", angle=-ANGLE)])
+    b2 = translate_elements([m.elements["B2"]])["B2"]
+    start = b2.physical.start
+    (rho1, psi1), (_, psi2) = [
+        (float(r), float(p))
+        for r, p in re.findall(r"rho=([-\d.e]+), psi=([-\d.e]+)", b2.to_csrtrack(n=1))
+    ]
+    assert psi1 == pytest.approx(-math.degrees(ANGLE)) and psi2 == 0.0
+    assert rho1 == pytest.approx(start.z * math.cos(ANGLE) + start.x * math.sin(ANGLE))

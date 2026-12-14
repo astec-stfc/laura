@@ -40,13 +40,15 @@ def test_elegant_writes_a_laser_modulator():
 
 def test_a_time_profile_file_reaches_elegant(tmp_path):
     """The profile is written next to the lattice, and the pulse energy is spread
-    over it: a Gaussian field envelope of rms s has integral(f**2) = s*sqrt(pi)."""
-    sigma, t = 1e-12, np.linspace(-8e-12, 8e-12, 401)
+    over it: a Gaussian field envelope of rms s has integral(f**2) = s*sqrt(pi).
+    Ex is in arbitrary units, so peak_power is the true peak, the same as the
+    Gaussian formula gives, and elegant gets it per unit Ex**2."""
+    sigma, t, scale = 1e-12, np.linspace(-8e-12, 8e-12, 401), 7.0
     profile = FieldMap()
     profile.reset_dicts()
     profile.field_type, profile.read = "LaserTimeProfile", True
     set_field(profile, "t", t, "s")
-    set_field(profile, "Ex", np.exp(-t**2 / (2 * sigma**2)), "")
+    set_field(profile, "Ex", scale * np.exp(-t**2 / (2 * sigma**2)), "")
     profile.filename = str(tmp_path / "src" / "pulse.sdds")
     source = profile.write_field_file("sdds", location=str(tmp_path / "pulse.sdds"))
     laser = {**LASER, "pulse_duration_fwhm": None, "initial_position": 3e-4,
@@ -56,7 +58,16 @@ def test_a_time_profile_file_reaches_elegant(tmp_path):
     line = heater.to_elegant().replace("&\n", "")
     assert 'time_profile = "pulse.sdds=t+Ex"' in line and (tmp_path / "lattice" / "pulse.sdds").exists()
     assert heater.laser.peak_power == pytest.approx(LASER["pulse_energy"] / (sigma * np.sqrt(pi)), rel=1e-6)
+    gaussian = _wiggler(laser={**LASER, "pulse_duration_fwhm": 2 * sigma * np.sqrt(np.log(2))})
+    assert heater.laser.peak_power == pytest.approx(gaussian.laser.peak_power, rel=1e-6)
+    written = float(line.split("laser_peak_power = ")[1].split(",")[0])
+    assert written == pytest.approx(heater.laser.peak_power / scale**2, rel=1e-9)
     assert f"time_offset = {-3e-4 / c}" in line  # a laser ahead of the centroid meets earlier electrons
+
+
+def test_elegant_periods_default_from_length():
+    heater = translate_elements([_wiggler(num_periods=0)])["LH"]
+    assert "periods = 10, n_steps = 200" in heater.to_elegant().replace("&\n", "")
 
 
 def test_modulation_matches_the_peak_laser_field():
