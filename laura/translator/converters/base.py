@@ -21,6 +21,7 @@ from ..converters import (
     keyword_conversion_rules_bmad,
     keyword_conversion_rules_cheetah,
     keyword_conversion_rules_elegant,
+    keyword_conversion_rules_fbpic,
     keyword_conversion_rules_genesis,
     keyword_conversion_rules_madx,
     keyword_conversion_rules_ocelot,
@@ -28,7 +29,6 @@ from ..converters import (
     keyword_conversion_rules_pals,
     keyword_conversion_rules_wake_t,
     keyword_conversion_rules_xsuite,
-    keyword_conversion_rules_fbpic,
     type_conversion_rules,
     type_conversion_rules_bmad,
     type_conversion_rules_elegant,
@@ -176,6 +176,10 @@ class BaseElementTranslator(PhysicalBaseElement):
 
     directory: str = "./"
     """Directory to which lattice/element files will be written."""
+
+    beam_outputs: bool = True
+    """Dump the beam distribution here if the code's lattice normally does; off, the
+    element is written as a passive marker or drift."""
 
     _bmad_written: Dict[str, Any] = PrivateAttr(default_factory=dict)
     """Attributes the last :meth:`to_bmad` actually wrote; see
@@ -496,6 +500,19 @@ class BaseElementTranslator(PhysicalBaseElement):
         """The alignment errors, keyed by attribute name."""
         return {q: getattr(self, q) for q in _MISALIGNMENTS}
 
+    @staticmethod
+    def _csrtrack_position(point: Position, normal: float, marker: str) -> str:
+        """
+        A CSRTrack field boundary through ``point`` (global frame) whose normal is
+        at ``normal`` [rad] to the global z axis. CSRTrack takes the line in Hesse
+        form -- ``rho`` its distance from the origin, ``psi`` its normal's angle in
+        **degrees** -- with the same angle sign as LAURA and ``y = -x``.
+        """
+        rho = point.z * math.cos(normal) - point.x * math.sin(normal)
+        psi = math.degrees(normal)
+        psi = 0.0 if abs(psi) < 1e-8 else psi
+        return f"position{{rho={float(rho)!s}, psi={float(psi)!s}, marker={marker}}}\n"
+
     def _warn_dropped_misalignment(
         self, code: str, written: set, tilt: bool = False
     ) -> None:
@@ -538,7 +555,16 @@ class BaseElementTranslator(PhysicalBaseElement):
                     if value == "angle":
                         value = self.magnetic.KnL(0)
                     if key in ["k1", "k2", "k3", "k4", "k5", "k6"]:
-                        value = getattr(self, f"{key}l") / self.magnetic.length
+                        value = getattr(self, f"{key}l")
+                        if self.magnetic.length:
+                            value = value / self.magnetic.length
+                        else:
+                            if value:
+                                warn(
+                                    f"Ocelot cannot take {key}l on zero-length "
+                                    f"{self.name!r}; dropped."
+                                )
+                            value = 0.0
                     if key == "gap":
                         value = 2 * value
                     setattr(obj, convert(key), value)
@@ -567,6 +593,7 @@ class BaseElementTranslator(PhysicalBaseElement):
         """
         from cheetah.accelerator import Aperture as Aperture_Cheetah
         from cheetah.accelerator import Drift as Drift_Cheetah
+        from cheetah.accelerator import Marker as Marker_Cheetah
         from cheetah.accelerator import Screen as Screen_Cheetah
         from torch import float64, tensor
 
@@ -583,7 +610,8 @@ class BaseElementTranslator(PhysicalBaseElement):
             )
         except Exception as e:
             if self.hardware_type in type_conversion_rules_cheetah:
-                fallback = Drift_Cheetah if self.physical.length > 0 else Screen_Cheetah
+                point = Screen_Cheetah if self.beam_outputs else Marker_Cheetah
+                fallback = Drift_Cheetah if self.physical.length > 0 else point
                 if target is not fallback:
                     warn(
                         f"{self.name}: could not build a Cheetah {target.__name__} ({e}); "
@@ -596,11 +624,9 @@ class BaseElementTranslator(PhysicalBaseElement):
                         sanitize_name=True,
                     )
                 else:
-                    obj = Screen_Cheetah(
-                        name=self.name,
-                        sanitize_name=True,
-                    )
-                    obj.is_active = True
+                    obj = point(name=self.name, sanitize_name=True)
+                    if point is Screen_Cheetah:
+                        obj.is_active = True
                     return self._cheetah_float64(obj)
             else:
                 raise NotImplementedError(
@@ -670,8 +696,11 @@ class BaseElementTranslator(PhysicalBaseElement):
                 )
             obj = type_conversion_rules_xsuite["Drift"]
         properties = {}
+        from xtrack.beam_elements import Marker
         from xtrack.monitors import ParticlesMonitor
 
+        if obj == ParticlesMonitor and not self.beam_outputs:
+            obj = Marker
         if obj == ParticlesMonitor:
             properties = {
                 "num_particles": beam_length,
@@ -788,8 +817,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         self.start_write()
         etype = self._convert_type_genesis(self.hardware_type)
         if "mark" in etype.lower():
+            beam = int(self.beam_outputs)
             fld = ", dumpfield = 1" if "photon" in self.hardware_type.lower() else ""
-            return f"{index}{self.name}: {etype} = {{dumpbeam = 1{fld}}};\n"
+            return f"{index}{self.name}: {etype} = {{dumpbeam = {beam}{fld}}};\n"
         terms = [
             f"{key} = {self._flag(value)}"
             for key, value in self._dump_items(
@@ -854,6 +884,7 @@ class BaseElementTranslator(PhysicalBaseElement):
         from ..conversion_rules.codes.rftrack_conversion import (
             WAKE_HOST_LENGTH,
             build_drift,
+            build_screen,
             get_rftrack,
             rftrack_conversion_rules,
             rftrack_volume_conversion_rules,
@@ -861,6 +892,8 @@ class BaseElementTranslator(PhysicalBaseElement):
 
         self.start_write()
         builder = rftrack_conversion_rules.get(self.hardware_type, None)
+        if builder is build_screen and not self.beam_outputs:
+            builder = build_drift
         if volume:
             builder = rftrack_volume_conversion_rules.get(self.hardware_type, builder)
         if builder is None:
@@ -873,7 +906,10 @@ class BaseElementTranslator(PhysicalBaseElement):
         wake = self._rftrack_wake_args()
         if wake is not None and not self.physical.length:
             # zero-length elements apply no wake, so it rides on a short Drift after them
-            obj = [*(obj if isinstance(obj, list) else [obj]), get_rftrack().Drift(WAKE_HOST_LENGTH)]
+            obj = [
+                *(obj if isinstance(obj, list) else [obj]),
+                get_rftrack().Drift(WAKE_HOST_LENGTH),
+            ]
         for o in obj if isinstance(obj, list) else [obj]:
             o.set_name(self.name)
             self._apply_rftrack_aperture(o)
@@ -912,12 +948,15 @@ class BaseElementTranslator(PhysicalBaseElement):
             WAKE_HOST_LENGTH,
             _format_args,
             repr_drift,
+            repr_screen,
             rftrack_repr_rules,
             rftrack_volume_repr_rules,
         )
 
         self.start_write()
         repr_fn = rftrack_repr_rules.get(self.hardware_type, repr_drift)
+        if repr_fn is repr_screen and not self.beam_outputs:
+            repr_fn = repr_drift
         if volume:
             repr_fn = rftrack_volume_repr_rules.get(self.hardware_type, repr_fn)
         result = repr_fn(self, P_Q=P_Q)
@@ -965,7 +1004,9 @@ class BaseElementTranslator(PhysicalBaseElement):
             # once, on the WAKE_HOST_LENGTH Drift that to_rftrack puts after the element
             return fields_rftrack.wakefield_1d_args(wake, factor=1 / WAKE_HOST_LENGTH)
         if getattr(wake, "reference_length", None):
-            return fields_rftrack.wakefield_1d_args(wake, factor=1 / wake.reference_length)
+            return fields_rftrack.wakefield_1d_args(
+                wake, factor=1 / wake.reference_length
+            )
         n_cells = getattr(getattr(self, "cavity", None), "n_cells", None) or 1
         return fields_rftrack.wakefield_1d_args(wake, factor=n_cells / length)
 
@@ -1080,6 +1121,7 @@ class BaseElementTranslator(PhysicalBaseElement):
             length=self.physical.length,
             z_m=self.physical.start.z,
         )
+
     def to_fbpic(self) -> object:
         """
         Generates a FBPIC object based on the element's properties and type.
@@ -1316,7 +1358,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         obj = self._bdsim_type(section_aperture)
         keywords = self._bdsim_keywords(obj, section_aperture)
         obj, keywords = magnet_frame_workaround(obj, keywords, integrator_set)
-        return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
+        return obj(
+            **self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set)
+        )
 
     _KEYWORD_STRIP_PREFIXES = [
         "",
@@ -1449,6 +1493,8 @@ class BaseElementTranslator(PhysicalBaseElement):
         converted = self._convert_type(etype, type_conversion_rules_elegant, etype)
         if converted.lower() not in elements_elegant:
             return "drift"
+        if converted == "watch" and not self.beam_outputs:
+            return "marker"
         return converted
 
     def _convert_keyword_elegant(self, keyword: str) -> str:
@@ -1480,8 +1526,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         return convert
 
     def _convert_type_genesis(self, etype: str) -> str:
-        """Converts the element type to the corresponding Genesis type using predefined rules."""
-        return self._convert_type(etype, type_conversion_rules_genesis, etype)
+        """Converts the element type to the corresponding Genesis type; unknown types become drifts."""
+        converted = self._convert_type(etype, type_conversion_rules_genesis, etype)
+        return converted if converted in elements_genesis else "drift"
 
     def _convert_keyword_genesis(self, keyword: str) -> str:
         """Converts a keyword to its corresponding Genesis keyword using predefined rules."""
@@ -1507,12 +1554,17 @@ class BaseElementTranslator(PhysicalBaseElement):
     def _convert_type_cheetah(self, etype: str) -> object:
         """Converts the element type to the corresponding Cheetah type using predefined rules."""
         from cheetah.accelerator import Drift as Drift_Che
+        from cheetah.accelerator import Marker as Marker_Che
+        from cheetah.accelerator import Screen as Screen_Che
 
         from ..conversion_rules.codes import cheetah_conversion
 
-        return self._convert_type(
+        converted = self._convert_type(
             etype, cheetah_conversion.cheetah_conversion_rules, Drift_Che
         )
+        if converted is Screen_Che and not self.beam_outputs:
+            return Marker_Che
+        return converted
 
     def _convert_keyword_cheetah(self, keyword: str) -> str:
         """Converts a keyword to its corresponding Cheetah keyword using predefined rules."""
@@ -1540,7 +1592,10 @@ class BaseElementTranslator(PhysicalBaseElement):
 
     def _convert_type_opal(self, etype: str) -> str:
         """Converts the element type to the corresponding Opal type; unmapped types become drifts."""
-        return self._convert_type(etype, type_conversion_rules_opal, "drift")
+        converted = self._convert_type(etype, type_conversion_rules_opal, "drift")
+        if converted == "monitor" and not self.beam_outputs:
+            return "drift"
+        return converted
 
     def _convert_keyword_opal(self, keyword: str) -> str:
         """Converts a keyword to its corresponding Opal keyword using predefined rules."""
@@ -2023,7 +2078,9 @@ class BaseElementTranslator(PhysicalBaseElement):
                 rolled=False,
                 chord=sagitta(length, angle),
             )
-            ends.append(np.array([offset[0], rotation[1], offset[1], -rotation[0], 0.0, 0.0]))
+            ends.append(
+                np.array([offset[0], rotation[1], offset[1], -rotation[0], 0.0, 0.0])
+            )
         return -ends[0], ends[1]
 
     @property
@@ -2141,6 +2198,14 @@ class BaseElementTranslator(PhysicalBaseElement):
                             self.master_lattice,
                         ),
                     )
+        laser = getattr(self, "laser", None)
+        if laser is not None and isinstance(laser.field_definition, str):
+            laser.field_definition = FieldMap(
+                filename=expand_substitution(
+                    self, laser.field_definition, self.master_lattice
+                ),
+                field_type="LaserTimeProfile",
+            )
 
     def _wakefield_active(self) -> bool:
         """

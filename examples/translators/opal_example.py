@@ -40,6 +40,6 @@ translator.opal_headers = {
     "track": OpalTrack(DT=1e-12, MAXSTEPS=100000, LINE="S02_L02", ZSTOP=0.0),  # ZSTOP is set on export
     "run": OpalRun(),
 }
-text = translator.to_opal(energy=P0 / 1e6)  # momentum pc [MeV], which sets the magnets' fields
+text = translator.to_opal(momentum=P0)  # sets the magnets' fields
 (output / "S02_L02.in").write_text(text)
 print(f"wrote {output / 'S02_L02.in'} ({len(text.splitlines())} lines)")

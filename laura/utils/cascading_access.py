@@ -187,8 +187,14 @@ class CascadingAccessMixin:
         """
         cls = self.__class__
 
-        # Let Pydantic handle direct fields and internal attributes
-        if name in cls.model_fields or name.startswith("_"):
+        # Let Pydantic handle direct fields, internal attributes, and properties with a setter on the class itself,
+        # which name explicitly what a short name means (e.g. a plasma element's ``length``)
+        attr = getattr(cls, name, None)
+        if (
+            name in cls.model_fields
+            or name.startswith("_")
+            or (isinstance(attr, property) and attr.fset is not None)
+        ):
             super().__setattr__(name, value)
             return
 

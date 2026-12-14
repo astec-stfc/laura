@@ -8,6 +8,7 @@ import numpy as np
 from pydantic import computed_field, field_validator, model_validator
 
 from laura.models.constants import speed_of_light, vacuum_permittivity
+from laura.models.laser import LaserElement
 from laura.models.magnetic import (
     CombinedCorrectorMagnet,
     CombinedSolenoidQuadrupoleMagnet,
@@ -31,11 +32,10 @@ from ..converters import (
 )
 from ..utils.functions import (
     _rotation_matrix,
-    chop,
     expand_substitution,
     sanitize_string,
 )
-from .base import BaseElementTranslator
+from .base import BaseElementTranslator, elegant_line
 from .codes.gpt import GptCcs
 from .codes.slipstream import SlipstreamElement
 
@@ -414,19 +414,18 @@ class MagnetTranslator(MultipoleStrengthTranslator):
         str
             String representation of the element for CSRTrack
         """
-        z1 = self.physical.start.z
-        z2 = self.physical.end.z
         s_comment = (
             f"! quad{n} s={self.physical.s:.6f}\n"
             if self.physical.s is not None
             else ""
         )
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             f"{s_comment}quadrupole{{\n"
-            f"position{{rho={z1!s}, psi=0.0, marker=quad{n!s}a}}\n"
-            f"properties{{strength={self.magnetic.KnL(1)!s}, alpha=0, horizontal_offset=0,vertical_offset=0}}\n"
-            f"position{{rho={z2!s}, psi=0.0, marker=quad{n!s}b}}\n"
-            "}\n"
+            + self._csrtrack_position(self.physical.start, theta, f"quad{n}a")
+            + f"properties{{strength={self.magnetic.KnL(1)!s}, alpha=0, horizontal_offset=0,vertical_offset=0}}\n"
+            + self._csrtrack_position(self.physical.end, theta, f"quad{n}b")
+            + "}\n"
         )
 
     def to_gpt(self, Brho: float = 0, charge_sign: int = -1, *args, **kwargs) -> str:
@@ -888,20 +887,20 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         str
             String representation of the element for CSRTrack
         """
-        z1 = self.physical.start.z
-        z2 = self.physical.end.z
         s_comment = (
             f"! dipole{n} s={self.physical.s:.6f}\n"
             if self.physical.s is not None
             else ""
         )
-        theta = self.physical.rotation.theta
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             f"{s_comment}dipole{{\n"
-            f"position{{rho={z1!s}, psi={chop(theta + self.e1)!s}, marker=d{n!s}a}}\n"
-            f"properties{{r={self.magnetic.rho!s}}}\n"
-            f"position{{rho={z2!s}, psi={chop(theta + self.e2)!s}, marker=d{n!s}b}}\n"
-            "}\n"
+            + self._csrtrack_position(self.physical.start, theta - self.e1, f"d{n}a")
+            + f"properties{{r={self.magnetic.rho!s}}}\n"
+            + self._csrtrack_position(
+                self.physical.end, theta - self.angle + self.e2, f"d{n}b"
+            )
+            + "}\n"
         )
 
     def to_gpt(self, Brho: float = 0.0, *args, **kwargs) -> str:
@@ -1741,6 +1740,9 @@ class WigglerTranslator(BaseElementTranslator):
     simulation: MagnetSimulationElement
     """Wiggler simulation element."""
 
+    laser: LaserElement | None = None
+    """Laser co-propagating through the wiggler (a laser heater or modulator)."""
+
     @computed_field
     @property
     def poles(self) -> int:
@@ -1763,15 +1765,32 @@ class WigglerTranslator(BaseElementTranslator):
             return None
         return self.magnetic.peak_magnetic_field
 
+    def _peak_field_from_strength(self) -> None:
+        """For codes that take the peak field, not K: ``B = K / (93.37 * period)``
+        when only ``strength`` is given."""
+        if not self.magnetic.peak_magnetic_field and self.magnetic.period:
+            self.magnetic.peak_magnetic_field = self.magnetic.resolved("strength") / (
+                93.3728962 * self.magnetic.period
+            )
+
+    def to_bmad(self) -> str:
+        """Bmad ``wiggler``, whose ``b_max`` is the peak field: with only K given it
+        was written as 0, a wiggler with no field or focusing. A helical one is
+        Bmad's ``helical_model``, whose ``b_max`` is each transverse component's peak.
+        """
+        self.start_write()
+        self._peak_field_from_strength()
+        parameters = self._bmad_parameters()
+        if self.magnetic.helical:
+            parameters["field_calc"] = "helical_model"
+        return self._format_bmad(parameters=parameters)
+
     def to_elegant(self) -> str:
         """Elegant string. Helical wigglers go to ``CWIGGLER`` -- elegant's
         plain ``WIGGLER`` is a vertical field only.
         """
         self.start_write()
-        if not self.magnetic.peak_magnetic_field and self.magnetic.period:
-            self.magnetic.peak_magnetic_field = self.magnetic.resolved("strength") / (
-                93.3728962 * self.magnetic.period
-            )
+        self._peak_field_from_strength()
         if self.magnetic.helical:
             self.hardware_type = "cwiggler"
             # conversion_rules were frozen from the original type at init
@@ -1779,6 +1798,34 @@ class WigglerTranslator(BaseElementTranslator):
                 keyword_conversion_rules_elegant["cwiggler"]
                 | keyword_conversion_rules_elegant["general"]
             )
+        elif self.laser is not None and self.laser.peak_power:
+            # without a time profile the laser is CW at its Gaussian peak power
+            m = self.magnetic
+            periods = int(m.num_periods or round(float(m.length) / float(m.period)))
+            power = self.laser.peak_power
+            profiled = isinstance(self.laser.field_definition, FieldMap)
+            if profiled:
+                # elegant scales the field by the raw profile, so its power is per unit Ex**2
+                power /= self.laser.time_profile_squared()[1].max()
+            terms = [
+                f"l = {m.length}",
+                f"bu = {m.peak_magnetic_field}",
+                f"periods = {periods}",
+                f"n_steps = {20 * periods}",
+                "accuracy = 1e-4",
+                f"laser_wavelength = {self.laser.wavelength}",
+                f"laser_peak_power = {power}",
+                f"laser_w0 = {self.laser.waist}",
+            ]
+            if profiled:
+                profile = self.generate_field_file_name(
+                    self.laser.field_definition, code="elegant"
+                )
+                terms += [
+                    f'time_profile = "{profile}=t+Ex"',
+                    f"time_offset = {-self.laser.initial_position / speed_of_light}",
+                ]
+            return elegant_line(f"{self.name}: lsrmdltr", terms)
         return super().to_elegant()
 
     def to_genesis(self, index: int) -> str:
