@@ -266,7 +266,7 @@ def test_a_per_pass_phase_is_an_offset_from_pass_one(tmp_path):
     """Bmad adds phi0_multipass to the lord's phi0 (pass 1's), so the export writes the
     difference and the import adds it back."""
     with quiet():
-        lattice = translator(ERL_190, phase=10.0).to_bmad_multipass("electron")
+        lattice = translator(ERL_190, phase=10.0).to_bmad_multipass(particle="electron")
     assert "CAV_01\\2[phi0_multipass] = -0.5\n" in lattice  # -(190 - 10) / 360
     layout = _import_layout(tmp_path, f"beginning[e_tot] = 10e6\n{lattice}", "ERL")
     second = next(entry for entry in layout.passes if entry.number == 2)
