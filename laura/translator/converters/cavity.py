@@ -180,8 +180,7 @@ class RFCavityTranslator(BaseElementTranslator):
                 "rf_frequency = 0."
             )
         phase = self.cavity.phase
-        # Bmad's crab kick is sin(2*pi*phi0 - wt): phase 0 (full kick) is phi0 = 1/4
-        sign, offset = (1, 90) if etype == "crab_cavity" else (-1, 0)
+        sign, offset = (1, 90) if etype in ("crab_cavity", "rfcavity") else (-1, 0)
         parameters["phi0"] = (
             f"({sign} * ({phase}) + {offset}) / 360"
             if not self._resolve_functional and self.is_functional(phase)
@@ -408,7 +407,9 @@ class RFCavityTranslator(BaseElementTranslator):
                 if key == "cell_length" and etype == "rfcw":
                     value = self.physical.length / self.wake_weight
 
-                if key == "body_focus_model" and not self.length:
+                if key == "body_focus_model" and (
+                    not self.length or self.field_amplitude == 0
+                ):
                     continue
                 if (
                     key == "body_focus_model"

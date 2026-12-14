@@ -98,6 +98,7 @@ def test_elegant_writes_a_wakefield_as_a_zero_voltage_rfcw(tmp_path, monkeypatch
 def test_ocelot_writes_a_wakefields_table_beside_the_lattice(tmp_path, monkeypatch):
     """A Wakefield went to Ocelot without its wake, so the table its wake process
     reads was never written: only a cavity's was."""
+    pytest.importorskip("ocelot")
     monkeypatch.chdir(tmp_path)
     out = tmp_path / "run"
     wake = translate_elements([_wakefield(_wake_file(tmp_path), 1.0)], directory=str(out))["W"]

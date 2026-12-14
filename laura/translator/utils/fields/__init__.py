@@ -45,6 +45,7 @@ allowed_fields = [
     "3DWake",
     "TaylorWake",
     "1DQuadrupole",
+    "LaserTimeProfile",
 ]
 
 TAYLOR_WAKE_CODES = ("astra", "ocelot", "hdf5")

@@ -40,6 +40,10 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
 
     directory: str = "."
 
+    beam_outputs: bool = True
+    """Passed to each section; see
+    :attr:`~laura.translator.converters.section.SectionLatticeTranslator.beam_outputs`."""
+
     passes: List[LayoutPass] = []
     """Kept only by :meth:`from_layout` with ``multipass=True``."""
 
@@ -253,6 +257,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
         """
         translator = SectionLatticeTranslator.from_section(section)
         translator.directory = self.directory
+        translator.beam_outputs = self.beam_outputs
         if translator.revolution_frequency is None:
             translator.revolution_frequency = self.revolution_frequency
         return translator
@@ -270,6 +275,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
             section.create_drifts().values(),
             master_lattice=self.master_lattice,
             directory=self.directory,
+            beam_outputs=self.beam_outputs,
         )
 
     def _elegant_body(
@@ -295,7 +301,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
             lines += f"\n{wrap_lattice_line(line)}\n\n\n"
         return definitions, lines
 
-    def to_pals(self, particle: str | None = None) -> str:
+    def to_pals(self, *, particle: str | None = None) -> str:
         """
         Create a PALS document holding this layout's sections as the branches of
         one lattice.
@@ -316,7 +322,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
         ]
         return pals_document(beamlines, self.name)
 
-    def to_narad(self, particle: str | None = None, **kwargs) -> str:
+    def to_narad(self, *, particle: str | None = None, **kwargs) -> str:
         """
         Create a NARAD instance holding this layout's sections, one beamline each.
 
@@ -337,7 +343,7 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
         """
         return narad_yaml(dict(self._children()), self.particle or particle, **kwargs)
 
-    def to_pals_multipass(self, particle: str | None = None) -> str:
+    def to_pals_multipass(self, *, particle: str | None = None) -> str:
         """
         Create a PALS document holding this whole beam path as one branch, with
         a multipass section written as a nested ``multipass`` ``BeamLine``.
@@ -421,8 +427,8 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
 
     def to_bmad_multipass(
         self,
-        particle: str | None = None,
         *,
+        particle: str | None = None,
         space_charge_n_bin: int | None = None,
         initial_twiss: Any = None,
         reference_energy: float | None = None,
@@ -554,7 +560,12 @@ class MachineLayoutTranslator(ContainerTranslator, MachineLayout):
                     continue
                 target = sanitize_string(renames.get(element_name, element_name))
                 attribute = bmad_per_pass_attributes[key]
-                settings += f"{target}\\{entry.number}[{attribute}] = {value}\n"
+                # Bmad adds phi0_multipass to the lord's phi0, which is pass 1's
+                try:
+                    offset = float(value) - float(was.get(key) or 0.0)
+                except (TypeError, ValueError):  # functional phases stay expressions
+                    offset = f"({value}) - ({was.get(key) or 0})"
+                settings += f"{target}\\{entry.number}[{attribute}] = {offset}\n"
         if lord_only:
             warn(
                 f"Pass {entry.number} of {entry.section} changes "

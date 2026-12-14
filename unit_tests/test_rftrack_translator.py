@@ -197,7 +197,7 @@ class TestSectionToRFTrack:
                 elements={"DR1": sample_drift, "Q1": sample_quad, "D1": sample_dipole}
             ),
         )
-        lattice = SectionLatticeTranslator.from_section(section).to_rftrack(P_Q=-100.0)
+        lattice = SectionLatticeTranslator.from_section(section).to_rftrack(Brho=-100e6 / 299792458.0)
         assert isinstance(lattice, _FakeLattice)
         cls_names = [e.cls_name for e in lattice.elements]
         assert "Quadrupole" in cls_names
@@ -1031,7 +1031,7 @@ class TestRealRFTrackVolume:
         translator.directory = str(tmp_path)
         built = translator.to_rftrack_volume(save=True)
         namespace = {}
-        exec((tmp_path / "SEC.py").read_text(), namespace)
+        exec((tmp_path / "SEC.rftrack.py").read_text(), namespace)
         assert namespace["volume"].get_length() == pytest.approx(built.get_length())
         (bend,) = namespace["volume"].get_sbends()
         (built_bend,) = built.get_sbends()

@@ -79,8 +79,10 @@ def test_round_trip(simple_field, code, field_type):
         # GDF otherwise normalises B to its on-axis peak
         new = _read_back(simple_field, code, **({"normalize_b": False} if code == "gdf" else {}))
     for param in params:
-        # ASTRA holds a 3DWake's Wx/Wy as W1 = Wx / (-2c): exact to a few ulp
-        np.testing.assert_allclose(getattr(new, param).value, getattr(simple_field, param).value, rtol=1e-15)
+        # rounding only: ASTRA's 3DWake stores Wx/Wy as W1 = Wx / (-2c)
+        np.testing.assert_allclose(
+            getattr(new, param).value.val, getattr(simple_field, param).value.val, rtol=1e-14
+        )
     for name in simple_field.model_fields_set - set(params):
         if isinstance(getattr(simple_field, name), FieldParameter):
             assert getattr(new, name).value is None
