@@ -287,7 +287,7 @@ class TestXsuite:
         exported = section(sext, cavity)
         exported.directory = str(tmp_path)
         exported.to_xsuite(beam_length=1, save=True)
-        importer = XsuiteLatticeImporter(source_file=str(tmp_path / "line.json"))
+        importer = XsuiteLatticeImporter(source_file=str(tmp_path / "line.xsuite.json"))
         imported = importer.create_element_dictionary()
         error = imported["sext"].physical.error
         assert [error.position.x, error.position.y, error.position.z] == pytest.approx(

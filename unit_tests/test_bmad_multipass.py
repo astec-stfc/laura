@@ -69,7 +69,7 @@ def erl():
 @pytest.fixture
 def lattice(erl):
     with quiet():
-        return erl.to_bmad_multipass("electron")
+        return erl.to_bmad_multipass(particle="electron")
 
 
 def test_the_multipass_section_is_a_multipass_line(lattice):
@@ -107,7 +107,7 @@ def test_a_per_pass_phase_becomes_phi0_multipass(lattice):
 
 def test_a_given_reference_energy_starts_the_lattice(erl):
     with quiet():
-        lattice = erl.to_bmad_multipass("electron", reference_energy=10e6)
+        lattice = erl.to_bmad_multipass(particle="electron", reference_energy=10e6)
     assert lattice.count("beginning[e_tot] = 10000000.0\n") == 1
 
 
@@ -124,7 +124,7 @@ def test_settings_come_after_the_lattice_is_expanded(lattice):
 def test_a_layout_with_nothing_per_pass_does_not_expand(erl):
     plain = translator(["INJECTOR", "LINAC", "ARC", "DUMP"])
     with quiet():
-        assert "expand_lattice" not in plain.to_bmad_multipass("electron")
+        assert "expand_lattice" not in plain.to_bmad_multipass(particle="electron")
 
 
 def test_a_lord_only_attribute_is_dropped_with_a_warning():
@@ -137,7 +137,7 @@ def test_a_lord_only_attribute_is_dropped_with_a_warning():
         "DUMP",
     ]
     with pytest.warns(UserWarning, match="k1.*multipass lord"):
-        lattice = translator(changed).to_bmad_multipass("electron")
+        lattice = translator(changed).to_bmad_multipass(particle="electron")
     assert "LIN_Q\\2[" not in lattice
 
 
@@ -159,7 +159,7 @@ def test_a_fixer_that_starts_a_later_section_stays_in_the_line():
         )
         lattice = MachineLayoutTranslator.from_layout(
             model.lattices["P"], multipass=True
-        ).to_bmad_multipass("electron")
+        ).to_bmad_multipass(particle="electron")
     assert "OPTICS: line = (FIX)\n" in lattice
     assert "FIX: fixer, beta_a_stored = 2.0, beta_b_stored = 3.0" in lattice
     assert "beginning[beta_a]" not in lattice
@@ -168,7 +168,7 @@ def test_a_fixer_that_starts_a_later_section_stays_in_the_line():
 def test_a_flattened_translator_is_refused(erl):
     plain = translator(ERL, multipass=False)
     with pytest.raises(ValueError, match="multipass=True"):
-        plain.to_bmad_multipass("electron")
+        plain.to_bmad_multipass(particle="electron")
 
 
 def test_a_reversed_pass_is_refused():
@@ -180,7 +180,7 @@ def test_a_reversed_pass_is_refused():
         "DUMP",
     ]
     with pytest.raises(NotImplementedError, match="reflection patch"):
-        translator(reversed_leg).to_bmad_multipass("electron")
+        translator(reversed_leg).to_bmad_multipass(particle="electron")
 
 
 LIBTAO = Path(
