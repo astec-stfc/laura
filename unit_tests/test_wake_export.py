@@ -166,6 +166,37 @@ def test_every_code_applies_a_wake_length_over_reference_length_times(tmp_path, 
     assert float(length) * -float(factor) == pytest.approx(weight)
 
 
+@pytest.mark.parametrize("reference_length", [1.2, 0.12])
+def test_astra_places_a_wakes_copies_inside_its_element(tmp_path, monkeypatch, reference_length):
+    """A fraction of a table (1.2 m on a 0.3 m element) was placed half a reference
+    length from the start, 0.3 m beyond the element's exit."""
+    monkeypatch.chdir(tmp_path)
+    path = _wake_file(tmp_path, reference_length)
+    wake = translate_elements([_wakefield(path, 1.0)], directory=str(tmp_path))["W"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        astra = wake.to_astra()
+    zs = [float(z) for z in re.findall(r"Wk_z\(\d+\) = ([^,\s]+)", astra)]
+    # the element runs from 0.85 to 1.15 m
+    assert zs and all(0.85 < z < 1.15 for z in zs)
+
+
+def test_a_zero_length_wakefield_applies_its_wake_per_cell(tmp_path, monkeypatch):
+    """With a reference_length, a zero-length Wakefield got weight 0: ASTRA switched it
+    off with Wk_scaling = 0, and GPT divided by zero."""
+    monkeypatch.chdir(tmp_path)
+    element = Wakefield(name="W", machine_area="S", physical={"length": 0.0, "middle": [0, 0, 1.0]},
+                        cavity=CELLS, simulation={"wakefield_definition": _wake_file(tmp_path, 1.0)})
+    wake = translate_elements([element], directory=str(tmp_path))["W"]
+    assert wake.wake_weight == CELLS["n_cells"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        astra, gpt = wake.to_astra(), wake.to_gpt()
+    scalings = [float(s) for s in re.findall(r"Wk_scaling\(\d+\) = ([^,\s]+)", astra)]
+    assert sum(scalings) == pytest.approx(CELLS["n_cells"])
+    assert "wakefield(" in gpt
+
+
 @pytest.mark.parametrize("reference_length, cell_length", [(None, 0.1), (1.2, 1.2)])
 def test_elegant_cavity_rfcw_applies_its_wake_length_over_reference_length_times(
         tmp_path, monkeypatch, reference_length, cell_length):

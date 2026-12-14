@@ -342,7 +342,12 @@ class FieldMap(BaseModel):
                     frequency=frequency,
                 )
             self.read = True
-        if self.field_type == "TaylorWake" and self.wake_components:
+        # with only R, L and Cinv there is no 3D form: ASTRA and Ocelot take the table whole
+        if (
+            self.field_type == "TaylorWake"
+            and self.wake_components
+            and taylor.has_tables(self.wake_components)
+        ):
             z, wakes = taylor.to_3d_wake(self.wake_components)
             set_field(self, "z", z, "m")
             for name, wake in wakes.items():
@@ -448,6 +453,11 @@ class FieldMap(BaseModel):
             )
             return
         if self.field_type == "TaylorWake" and code.lower() not in TAYLOR_WAKE_CODES:
+            if not taylor.has_tables(self.wake_components or []):
+                raise ValueError(
+                    f"{self.filename} has only R, L and Cinv, no W0 or W1 table, so "
+                    f"{code} cannot take it: only ASTRA and Ocelot can"
+                )
             self._warn_dropped_wake(code)
             kind = "3DWake" if self.Wx.value is not None else "LongitudinalWake"
             return self.model_copy(update={"field_type": kind}).write_field_file(

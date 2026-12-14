@@ -57,6 +57,22 @@ def test_text_round_trip_is_exact(tmp_path, code):
     assert np.array_equal(np.loadtxt(written), taylor.to_table(_components()))
 
 
+def test_a_table_of_lumped_terms_alone_is_kept_for_astra_and_refused_elsewhere(tmp_path):
+    """With no W0 or W1 table, reading failed in to_3d_wake (min() of nothing), even for
+    ASTRA and Ocelot, which take the table whole."""
+    for sub in ("src", "out"):
+        (tmp_path / sub).mkdir()
+    lumped = [WakeComponent(nm=0, R=500.0, Cinv=1e12)]
+    path = tmp_path / "src" / "w.dat"
+    np.savetxt(path, taylor.to_table(lumped))
+    wake = FieldMap(str(path), field_type="TaylorWake")
+    assert wake.wake_components == lumped
+    written = wake.write_field_file(code="astra", location=str(tmp_path / "out" / "w"))
+    assert np.array_equal(np.loadtxt(written), taylor.to_table(lumped))
+    with pytest.raises(ValueError, match="only ASTRA and Ocelot"):
+        wake.write_field_file(code="elegant")
+
+
 def test_hdf5_round_trip_is_exact(tmp_path):
     (tmp_path / "src").mkdir()
     wake = FieldMap(_table_file(tmp_path / "src" / "w.dat"), field_type="TaylorWake")

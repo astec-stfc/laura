@@ -30,22 +30,6 @@ class WakefieldTranslator(BaseElementTranslator):
         parameters = self._bmad_sr_wake(self._bmad_parameters("pipe"))
         return self._format_bmad("pipe", parameters)
 
-    def to_ocelot(self) -> object:
-        """
-        The element for Ocelot, with the wake table written beside the lattice,
-        as a cavity's is: Ocelot applies wakes as a physics process.
-
-        Returns
-        -------
-        object
-            Ocelot object
-        """
-        obj = super().to_ocelot()
-        self.generate_field_file_name(
-            self.simulation.wakefield_definition, code="ocelot"
-        )
-        return obj
-
     def to_elegant(self) -> str:
         """
         Writes the wakefield element string for ELEGANT, as an ``rfcw`` with no voltage:
@@ -130,7 +114,9 @@ class WakefieldTranslator(BaseElementTranslator):
 
         ASTRA applies a wake file in full at every position it is placed, so the
         number of copies has to match the length the wake was tabulated over;
-        ``Wk_scaling`` makes up any fraction (see :func:`~wake_weight`).
+        ``Wk_scaling`` makes up any fraction (see :func:`~wake_weight`). The copies
+        are spread evenly over the element, so that a fraction of a table still sits
+        inside it.
 
         Returns
         -------
@@ -139,7 +125,8 @@ class WakefieldTranslator(BaseElementTranslator):
         """
         if not self._reference_length:
             return self.cavity.cell_length, int(self.cavity.n_cells)
-        return self._reference_length, max(1, round(self.wake_weight))
+        n_wakes = max(1, round(self.wake_weight))
+        return self.physical.length / n_wakes, n_wakes
 
     def _write_astra(self, n: int = 0, **kwargs: dict) -> str:
         """

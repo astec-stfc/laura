@@ -996,6 +996,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         if isinstance(wake, str):
             warn(f"RF-Track: wake of {self.name} dropped (file not read)")
             return None
+        if wake.z_values is None:
+            warn(f"RF-Track: wake of {self.name} dropped (no sampled wake, only R, L or Cinv)")
+            return None
         wake._warn_dropped_wake("RF-Track")
         if not length:
             return fields_rftrack.wakefield_1d_args(wake, factor=1 / WAKE_HOST_LENGTH)
@@ -2231,7 +2234,12 @@ class BaseElementTranslator(PhysicalBaseElement):
 
     @property
     def _reference_length(self) -> float | None:
-        """Length of structure the wake table covers [m], if it says so."""
+        """
+        Length of structure the wake table covers [m], if it says so and this element
+        has a length to scale it by; a zero-length element applies it per cell.
+        """
+        if not self.physical.length:
+            return None
         return getattr(self.simulation.wakefield_definition, "reference_length", None) or None
 
     @property
@@ -2240,7 +2248,8 @@ class BaseElementTranslator(PhysicalBaseElement):
         How many times the wake table is applied over this element, in every code:
         ``length / reference_length`` for a table over that length of structure
         (a fraction for a per-module table on each of its cavities, as Ocelot
-        spreads one over the module), else once per cell.
+        spreads one over the module), else once per cell. A zero-length element
+        has nothing to scale by, so it takes the per-cell rule.
 
         Returns
         -------

@@ -143,6 +143,13 @@ def _at_zero(table) -> float:
     )
 
 
+def has_tables(components: list[WakeComponent]) -> bool:
+    """Whether any of `components` has a sampled W0 or W1 table, which :func:`to_3d_wake` needs."""
+    return any(
+        w is not None and len(w) > 1 for c in components for w in (c.W0, c.W1)
+    )
+
+
 def to_3d_wake(
     components: list[WakeComponent],
 ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
@@ -159,7 +166,8 @@ def to_3d_wake(
     Raises
     ------
     ValueError
-        if the finest table spacing would need more than :data:`MAX_POINTS` samples
+        if the finest table spacing would need more than :data:`MAX_POINTS` samples,
+        or if there is no sampled table at all (see :func:`has_tables`)
     """
     tables = [
         w[:, 0]
@@ -167,6 +175,11 @@ def to_3d_wake(
         for w in (c.W0, c.W1)
         if w is not None and len(w) > 1
     ]
+    if not tables:
+        raise ValueError(
+            "These wake components have no sampled W0 or W1 table, so they have no "
+            "3DWake form: only ASTRA and Ocelot take R, L and Cinv on their own"
+        )
     step = min(np.diff(s)[np.diff(s) > 0].min() for s in tables)
     end = max(s[-1] for s in tables)
     n = int(round(end / step)) + 1
