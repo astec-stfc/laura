@@ -10,12 +10,15 @@ import pytest
 from laura.models.element import (
     BeamArrivalMonitor,
     BeamPositionMonitor,
+    Camera,
+    ChargeDiagnostic,
     Marker,
     Quadrupole,
     Screen,
     WireScanner,
 )
 from laura.models.element_list import ElementList, SectionLattice
+from laura.translator.converters.converter import translate_elements
 from laura.translator.converters.section import SectionLatticeTranslator
 
 NAMES = ["SCR", "BPM", "MRK", "WS", "BAM"]
@@ -105,6 +108,12 @@ def test_opal(section, beam_outputs):
 def test_genesis(section, beam_outputs):
     dumped = {n for n, d in section._translate().items() if "dumpbeam = 1" in d.to_genesis(index="")}
     assert dumped == ({"SCR", "MRK", "WS"} if beam_outputs else set())
+
+
+@pytest.mark.parametrize("cls", [Camera, ChargeDiagnostic])
+def test_genesis_writes_unmapped_diagnostics_as_drifts(cls):
+    element = translate_elements([cls(name="D", machine_area="T", physical={"middle": {"z": 0.5}})])["D"]
+    assert element.to_genesis(index="") == "D: drift = {l = 0.0};\n"
 
 
 def test_rftrack(section, beam_outputs):

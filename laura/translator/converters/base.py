@@ -1492,8 +1492,9 @@ class BaseElementTranslator(PhysicalBaseElement):
         return convert
 
     def _convert_type_genesis(self, etype: str) -> str:
-        """Converts the element type to the corresponding Genesis type using predefined rules."""
-        return self._convert_type(etype, type_conversion_rules_genesis, etype)
+        """Converts the element type to the corresponding Genesis type; unknown types become drifts."""
+        converted = self._convert_type(etype, type_conversion_rules_genesis, etype)
+        return converted if converted in elements_genesis else "drift"
 
     def _convert_keyword_genesis(self, keyword: str) -> str:
         """Converts a keyword to its corresponding Genesis keyword using predefined rules."""
