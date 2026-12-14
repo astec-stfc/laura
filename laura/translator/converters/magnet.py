@@ -729,7 +729,8 @@ class DipoleTranslator(MultipoleStrengthTranslator):
                     "default": 1e6,
                 }
             else:
-                params["D_radius"] = {"value": 1 * self.magnetic.rho, "default": 1e6}
+                # ASTRA bends a positive radius towards -x; LAURA bends a positive angle towards +x
+                params["D_radius"] = {"value": -self.magnetic.rho, "default": 1e6}
             return self._write_astra_dictionary(params, n)
         else:
             return ""
@@ -745,8 +746,9 @@ class DipoleTranslator(MultipoleStrengthTranslator):
             Dipole corner positions
         """
         corners = [0, 0, 0, 0]
-        rotation = self.physical.global_rotation.theta
-        theta = self.e1 + rotation
+        # faces in LAURA's convention (a positive angle bends towards +x), about the heading
+        rotation = self.physical.rotation.theta + self.physical.global_rotation.theta
+        theta = rotation - self.e1
         corners[0] = np.array(
             list(
                 map(
@@ -775,7 +777,7 @@ class DipoleTranslator(MultipoleStrengthTranslator):
                 )
             )
         )
-        theta = self.magnetic.KnL(0) - self.e2 + rotation
+        theta = rotation - self.magnetic.KnL(0) + self.e2
         corners[1] = np.array(
             list(
                 map(
