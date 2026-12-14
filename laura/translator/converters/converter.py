@@ -84,9 +84,8 @@ def translate_elements(
     verbose: bool
         Print debug messages and warnings.
     beam_outputs: bool
-        Dump the beam at screens, markers and wire scanners; see
-        :func:`~laura.translator.utils.functions.writes_beam`. The last element, the
-        end of the section, keeps its dump either way.
+        Dump the beam wherever each code's lattice normally does; off, the
+        last element (the end of the section) keeps its dump.
 
     Returns
     -------

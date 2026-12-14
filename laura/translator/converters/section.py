@@ -41,7 +41,6 @@ from ..utils.functions import (
     functional_fields,
     madx_functional_definitions,
     sanitize_string,
-    writes_beam,
 )
 from ..utils.pals import (
     PalsBeamLine,
@@ -218,8 +217,8 @@ class SectionLatticeTranslator(SectionLattice):
     see :attr:`~laura.translator.converters.cavity.RFCavityTranslator.tw_focusing`."""
 
     beam_outputs: bool = True
-    """Dump the beam distribution at each screen, marker and wire scanner, see
-    :func:`~laura.translator.utils.functions.writes_beam`; off, only at the end."""
+    """Dump the beam distribution wherever each code's lattice normally does; off, only
+    at the end. ASTRA, Ocelot, Bmad, MAD-X, ImpactX and Wake-T ignore it."""
 
     cheetah_tracking_method: Literal["auto", "linear", "second_order"] = "auto"
     """Tracking method for Cheetah's drifts, quadrupoles, dipoles and (as ``drift_kick_drift``
@@ -1058,7 +1057,10 @@ class SectionLatticeTranslator(SectionLattice):
                 w.ccs = element.ccs  # model_post_init resets ccs to the origin
                 fulltext += w.to_gpt(Brho, **kwargs)
             ccs = deepcopy(element.ccs)
-            if writes_beam(element, self.beam_outputs):
+            if element.beam_outputs and (
+                element.hardware_class.lower() == "diagnostic"
+                or element.hardware_type.lower() == "marker"
+            ):
                 # a screen's z is measured from the origin of the ccs it is written in
                 relpos = list(element.physical.middle.model_dump().values())
                 if ccs.name != "wcs":
@@ -2180,21 +2182,22 @@ class SectionLatticeTranslator(SectionLattice):
         elem_dict = self._translate()
         csrtrackstr = "io_path{logfile = log.txt}\nlattice{\n"
         lastelem = list(elem_dict.values())[-1]
-        # A CSRTrack screen spans [z, z + 1e-6]; two beam outputs at the same place (or one at the end screen's
+        # A CSRTrack screen spans [z, z + 1e-6]; two screens at the same place (or one at the end screen's
         # place) would give a section of negative length, which CSRTrack rejects ("error in lattice").
         screen_length = 1e-6
         end_z = lastelem.physical.end.z
         last_screen_z = None
         for e in elem_dict.values():
             key = e.hardware_type.lower()
-            if writes_beam(e, self.beam_outputs) and e is not lastelem:
-                key = "screen"
+            if key == "screen":
                 z = e.physical.middle.z
-                if (last_screen_z is not None and z < last_screen_z + screen_length) or z > end_z - screen_length:
+                if (
+                    not e.beam_outputs
+                    or (last_screen_z is not None and z < last_screen_z + screen_length)
+                    or z > end_z - screen_length
+                ):
                     continue
                 last_screen_z = z
-            elif key == "screen":
-                continue
             if key in counter:
                 csrtrackstr += e.to_csrtrack(n=counter[key])
                 e._warn_dropped_misalignment("CSRTrack", set())
@@ -2399,6 +2402,7 @@ class SectionLatticeTranslator(SectionLattice):
         """
         from pybdsim.Beam import Beam
         from pybdsim.Builder import GmadObject, Machine
+        from pybdsim.Builder import Marker as Marker_bds
         from pybdsim.Options import Options
 
         from ..utils.functions import bdsim_functional_definitions
@@ -2439,8 +2443,8 @@ class SectionLatticeTranslator(SectionLattice):
             # a thin multipole with skew terms comes back as several elements
             built = built if isinstance(built, list) else [built]
             elements.extend(built)
-            if writes_beam(d, self.beam_outputs):
-                samplers.update(id(b) for b in built)
+            if d.beam_outputs:
+                samplers.update(id(b) for b in built if isinstance(b, Marker_bds))
 
         machine = Machine()
         machine.AddOptions(

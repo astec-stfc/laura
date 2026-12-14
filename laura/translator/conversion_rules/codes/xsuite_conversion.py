@@ -15,6 +15,7 @@ try:
     from xtrack.beam_elements import Sextupole as Sextupole_xs
     from xtrack.beam_elements import Solenoid as Solenoid_xs
     from xtrack.beam_elements import UniformSolenoid as UniformSolenoid_xs
+    from xtrack.monitors import ParticlesMonitor as ParticlesMonitor_xs
     import xtrack.monitors as _xs_monitors
     import xtrack.beam_elements as _xs_elements
 
@@ -72,7 +73,7 @@ xsuite_conversion_rules = {
     "Beam_Position_Monitor": BeamStatsMonitor_xs,
     "Beam_Arrival_Monitor": Device_xs,
     "Bunch_Length_Monitor": Device_xs,
-    "Screen": Marker_xs,
+    "Screen": ParticlesMonitor_xs,
     "Marker": Marker_xs,
     "Diagnostic": Marker_xs,
     "WireScanner": Marker_xs,
@@ -103,7 +104,7 @@ xsuite_conversion_rules = {
     "Wiggler": Drift_xs,
     "Charge": Marker_xs,
     "Wakefield": Marker_xs,
-    "Watch_Point": Marker_xs,
+    "Watch_Point": ParticlesMonitor_xs,
     "Laser": Drift_xs,
     "TwissMatch": Drift_xs,
     "MatrixTransform": SecondOrderTaylorMap_xs,

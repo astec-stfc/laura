@@ -551,7 +551,7 @@
      - ``BeamStatsMonitor``
      - ``Marker``
      - ``Monitor``
-     - ``BPM``
+     - ``Screen``
      - *drift*
      - ✓
      - ✓
@@ -719,7 +719,7 @@
      - *drift*
      - ✓
    * - ``Marker``
-     - ``ParticlesMonitor``; ``Marker`` with ``beam_outputs`` off
+     - ``Marker``
      - ``Marker``
      - ``Marker``
      - ``Screen``
@@ -818,7 +818,7 @@
      - *drift*
      - ✓
    * - ``Screen``
-     - ``ParticlesMonitor``; ``Marker`` with ``beam_outputs`` off
+     - ``ParticlesMonitor``
      - ``Marker``
      - ``Marker``
      - ``Screen``
@@ -953,7 +953,7 @@
      - *drift*
      - ✓
    * - ``WireScanner``
-     - ``ParticlesMonitor``; ``Marker`` with ``beam_outputs`` off
+     - ``Marker``
      - ``WireScanner``
      - ``Marker``
      - ``Screen``
