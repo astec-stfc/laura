@@ -31,6 +31,10 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
 
     directory: str = "."
 
+    beam_outputs: bool = True
+    """Passed to each layout; see
+    :attr:`~laura.translator.converters.section.SectionLatticeTranslator.beam_outputs`."""
+
     @classmethod
     def from_machine(cls, machine: MachineModel) -> "MachineModelTranslator":
         copy = machine.model_copy()
@@ -57,6 +61,7 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
         """
         translator = MachineLayoutTranslator.from_layout(layout)
         translator.directory = self.directory
+        translator.beam_outputs = self.beam_outputs
         if translator.revolution_frequency is None:
             translator.revolution_frequency = self.revolution_frequency
         return translator
