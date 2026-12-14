@@ -48,7 +48,7 @@ def translator(layout, *, multipass=True):
 def document():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return translator(ERL).to_pals_multipass("electron")
+        return translator(ERL).to_pals_multipass(particle="electron")
 
 
 @pytest.fixture(scope="module")
@@ -97,14 +97,14 @@ def test_a_section_named_like_a_parameter_group_is_renamed():
     # DUMP is two or more letters, capitalised, ending in P, which is how PALS
     # tells a parameter group from a name.
     with pytest.warns(UserWarning, match="DUMP -> DUMP_element"):
-        translator(ERL).to_pals_multipass("electron")
+        translator(ERL).to_pals_multipass(particle="electron")
 
 
 def test_per_pass_settings_are_dropped_with_a_warning():
     # The ERL's return pass is 180 degrees off. PALS defines the cavity once,
     # and RFP's multipass_phase does not say which pass it belongs to.
     with pytest.warns(UserWarning, match="per-pass settings on LINAC pass 2"):
-        translator(ERL).to_pals_multipass("electron")
+        translator(ERL).to_pals_multipass(particle="electron")
 
 
 # --- what it refuses -----------------------------------------------------
@@ -112,7 +112,7 @@ def test_per_pass_settings_are_dropped_with_a_warning():
 
 def test_a_flattened_translator_is_refused():
     with pytest.raises(ValueError, match="multipass=True"):
-        translator(ERL, multipass=False).to_pals_multipass("electron")
+        translator(ERL, multipass=False).to_pals_multipass(particle="electron")
 
 
 def test_a_reversed_pass_is_refused():
@@ -126,7 +126,7 @@ def test_a_reversed_pass_is_refused():
         "DUMP",
     ]
     with pytest.raises(NotImplementedError, match="use to_pals..."):
-        translator(reversed_leg).to_pals_multipass("electron")
+        translator(reversed_leg).to_pals_multipass(particle="electron")
 
 
 # --- against the reference parser ----------------------------------------

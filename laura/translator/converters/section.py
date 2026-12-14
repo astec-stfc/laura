@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 from ...models.base_models import IgnoreExtra
 from ...models.constants import electron_mass, elementary_charge, speed_of_light
 from ...models.element_list import SectionLattice
+from ..utils.reference import Reference, reference_momentum
 from ...models.rf import WakefieldElement
 from ...models.simulation import (
     DiagnosticSimulationElement,
@@ -306,6 +307,51 @@ class SectionLatticeTranslator(SectionLattice):
             physical=physical,
         )
 
+    def _reference(
+        self,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+        fallback: bool = True,
+    ) -> Reference | None:
+        """
+        The reference momentum at the start of the section, from at most one of a signed rigidity ``Brho`` [T m],
+        a ``momentum`` [eV/c] or a total ``energy`` [eV] of ``particle`` (electron if unnamed), else (if
+        ``fallback``) from :attr:`reference_energy`; see
+        :func:`~laura.translator.utils.reference.reference_momentum`.
+        """
+        return reference_momentum(
+            Brho=Brho,
+            momentum=momentum,
+            energy=energy,
+            particle=particle,
+            fallback_energy=self.reference_energy if fallback else None,
+        )
+
+    def _brho(self, Brho=None, momentum=None, energy=None, particle=None) -> float:
+        """:meth:`_reference`'s signed rigidity [T m], or 0 where there is nothing to go on."""
+        ref = self._reference(Brho, momentum, energy, particle)
+        return ref.brho if ref else 0.0
+
+    def _rftrack_p_q(self, P_Q, Brho, momentum, energy, particle) -> float:
+        """
+        RF-Track's momentum over charge [MV/c], ``Brho * c / 1e6``: only dipoles use it. NaN, so ``autophase()``
+        sets it as the beam accelerates, unless one is given: never :attr:`reference_energy`, which would hold
+        it at the section's start. ``P_Q`` is the deprecated way to give it.
+        """
+        if P_Q is not None:
+            warn(
+                "P_Q is deprecated: pass Brho [T m] (P_Q = Brho * c / 1e6), momentum [eV/c] or energy [eV]",
+                FutureWarning,
+                stacklevel=3,
+            )
+            if Brho or momentum or energy:
+                raise ValueError("Give P_Q or one of Brho, momentum and energy, not both")
+            return P_Q
+        ref = self._reference(Brho, momentum, energy, particle, fallback=False)
+        return ref.brho * speed_of_light / 1e6 if ref else float("nan")
+
     def _check_elements_supported(self, code):
         hw_types = set([e.hardware_type for e in list(self.elements.elements.values())])
         unsupported = unsupported_elements[code.lower()]
@@ -321,8 +367,8 @@ class SectionLatticeTranslator(SectionLattice):
 
     def to_bmad(
         self,
-        particle: str | None = None,
         *,
+        particle: str | None = None,
         space_charge_n_bin: int | None = None,
         initial_twiss: TwissMatchSimulationElement | None = None,
     ) -> str:
@@ -748,7 +794,7 @@ class SectionLatticeTranslator(SectionLattice):
             superimposed=offsets,
         )
 
-    def to_pals(self, particle: str | None = None) -> str:
+    def to_pals(self, *, particle: str | None = None) -> str:
         """
         Create a PALS document holding this section as a single-branch lattice.
 
@@ -765,7 +811,7 @@ class SectionLatticeTranslator(SectionLattice):
         beamline = self._pals_beamline(particle=particle)
         return pals_document([beamline], f"{beamline.name}_lattice")
 
-    def to_narad(self, particle: str | None = None, **kwargs) -> str:
+    def to_narad(self, *, particle: str | None = None, **kwargs) -> str:
         """
         Create a NARAD instance holding this section as a single beamline.
 
@@ -909,7 +955,11 @@ class SectionLatticeTranslator(SectionLattice):
         self,
         startz: float,
         endz: float,
-        Brho: float = 0.0,
+        *,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
         dtmin: float | None = None,
         charge_sign: int = -1,
         aperture_dtmax: bool = False,
@@ -927,8 +977,9 @@ class SectionLatticeTranslator(SectionLattice):
             Start longitudinal location of the lattice.
         endz: float
             End longitudinal location of the lattice.
-        Brho: float
-            Magnetic rigidity at the start of the section.
+        Brho, momentum, energy, particle:
+            Reference momentum at the start of the section; see :meth:`_reference`. GPT takes the
+            rigidity's size, and its sign from ``charge_sign``.
         dtmin: float, optional
             Minimum time step size for integration
         charge_sign: int, optional
@@ -944,6 +995,7 @@ class SectionLatticeTranslator(SectionLattice):
             A GPT-compatible input file.
         """
         self._check_elements_supported("gpt")
+        Brho = abs(self._brho(Brho, momentum, energy, particle))
         fulltext = ""
         for header in self.gpt_headers.values():
             fulltext += header.write_gpt()
@@ -1038,7 +1090,15 @@ class SectionLatticeTranslator(SectionLattice):
             fulltext += dtmint.write_gpt()
         return fulltext
 
-    def to_opal(self, energy: float = 0, breakstr: str = "") -> str:
+    def to_opal(
+        self,
+        *,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+        breakstr: str = "",
+    ) -> str:
         """
         Create an OPAL-compatible input file based on the lattice information and
         the settings provided in :attr:`~opal_headers`.
@@ -1052,8 +1112,8 @@ class SectionLatticeTranslator(SectionLattice):
 
         Parameters
         ----------
-        energy: float
-            Reference momentum pc at the start of the section [MeV]
+        Brho, momentum, energy, particle:
+            Reference momentum at the start of the section; see :meth:`_reference`.
         breakstr: str
             String for separating sections in the lattice file.
 
@@ -1064,6 +1124,8 @@ class SectionLatticeTranslator(SectionLattice):
         """
         self._check_elements_supported("opal")
         self._warn_dropped_wakes("OPAL")
+        ref = self._reference(Brho, momentum, energy, particle)
+        pc = ref.momentum / 1e6 if ref else 0.0  # OPAL's design energy is pc [MeV]
         check_dict = [
             "option",
             "distribution",
@@ -1092,7 +1154,7 @@ class SectionLatticeTranslator(SectionLattice):
             d.opal_version = self.opal_version
             d.opal_time_step = float(dt)
             if isinstance(d, RFCavityTranslator):
-                energy += cavity_energy_gain(d)
+                pc += cavity_energy_gain(d)
             if d.subelement:
                 phys = d.physical
                 traj = getattr(phys, "_trajectory", None)
@@ -1103,7 +1165,7 @@ class SectionLatticeTranslator(SectionLattice):
                 )
             else:
                 sval = svals[d.name] - s0
-            stnew = d.to_opal(sval=sval, designenergy=energy)
+            stnew = d.to_opal(sval=sval, designenergy=pc)
             if len(stnew) > 0:
                 written.append(d.name)
                 fulltext += stnew
@@ -1190,7 +1252,15 @@ class SectionLatticeTranslator(SectionLattice):
             if isinstance(d, RFCavityTranslator):
                 d.tw_focusing = self.tw_focusing
 
-    def to_elegant(self, charge: float | None = None, Brho: float = 0.0) -> str:
+    def to_elegant(
+        self,
+        *,
+        charge: float | None = None,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+    ) -> str:
         """
         Create an ELEGANT-compatible input file based on the lattice information.
 
@@ -1198,10 +1268,9 @@ class SectionLatticeTranslator(SectionLattice):
         ----------
         charge: float
             Bunch charge
-        Brho: float
-            Magnetic rigidity [T*m]. Only AC dipoles need it: ELEGANT states a
-            ``BUMPER``'s strength as an angle rather than as an integrated
-            field.
+        Brho, momentum, energy, particle:
+            Reference momentum; see :meth:`_reference`. Only AC dipoles need it: ELEGANT states a
+            ``BUMPER``'s strength as an angle rather than as an integrated field.
 
         Returns
         -------
@@ -1222,6 +1291,7 @@ class SectionLatticeTranslator(SectionLattice):
         if charge:
             string += f"{self.name}_Q: CHARGE, TOTAL = {charge};\n"
 
+        Brho = self._brho(Brho, momentum, energy, particle)
         for d in elem_dict.values():
             if isinstance(d, ACDipoleTranslator):
                 string += self.format_string(d.to_elegant(Brho=Brho))
@@ -1246,7 +1316,7 @@ class SectionLatticeTranslator(SectionLattice):
         )
 
     def to_genesis(
-        self, split_element: str | None = None, chicanes: Dict | None = None
+        self, *, split_element: str | None = None, chicanes: Dict | None = None
     ) -> str:
         """
         Create a Genesis-compatible input file based on the lattice information.
@@ -1345,7 +1415,16 @@ class SectionLatticeTranslator(SectionLattice):
                 )
         return string
 
-    def to_ocelot(self, save=False, Brho: float = 0.0, field_maps: bool = False) -> "MagneticLattice":
+    def to_ocelot(
+        self,
+        *,
+        save: bool = False,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+        field_maps: bool = False,
+    ) -> "MagneticLattice":
         """
         Create an Ocelot-compatible magnetic lattice object based on the lattice information.
 
@@ -1353,9 +1432,8 @@ class SectionLatticeTranslator(SectionLattice):
         ----------
         save: bool
             Flag to indicate whether to save the lattice to a file.
-        Brho: float
-            Rigidity ``p / q`` [T*m], negative for electrons, to normalise
-            solenoid strengths.
+        Brho, momentum, energy, particle:
+            Reference momentum, to normalise solenoid strengths; see :meth:`_reference`.
         field_maps: bool
             Track a solenoid with an on-axis field map through it (Ocelot >= 26);
             see :meth:`~laura.translator.converters.magnet.SolenoidTranslator._ocelot_field_map`.
@@ -1378,6 +1456,7 @@ class SectionLatticeTranslator(SectionLattice):
         # RungeKuttaOcelotTM is Ocelot >= 26; SIMBA <= 0.7.2 pins ocelot-desy 25.06
         runge_kutta_tm = getattr(runge_kutta, "RungeKuttaOcelotTM", runge_kutta.RungeKuttaTM)
         self._check_elements_supported("ocelot")
+        Brho = self._brho(Brho, momentum, energy, particle)
 
         elem_dict = self._translate(self.create_drifts().values())
         helical = any(
@@ -1437,7 +1516,7 @@ class SectionLatticeTranslator(SectionLattice):
             )
         if save:
             maglat.save_as_py_file(
-                f"{self.directory}/{self.name}.py", remove_rep_drifts=False
+                f"{self.directory}/{self.name}.ocelot.py", remove_rep_drifts=False
             )
 
         return maglat
@@ -1449,20 +1528,29 @@ class SectionLatticeTranslator(SectionLattice):
         return d.roll - d.dz_rot * d._curved
 
     def to_rftrack(
-        self, P_Q: float = float("nan"), save: bool = False, sc_nsteps: int = 0
+        self,
+        *,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+        P_Q: float | None = None,
+        save: bool = False,
+        sc_nsteps: int = 0,
     ) -> object:
         """
         Create an RF-Track ``Lattice`` object based on the lattice information.
 
         Parameters
         ----------
-        P_Q: float
-            Beam reference momentum-over-charge [MV/c], forwarded to every
-            element; only dipoles use it, and NaN leaves it to ``autophase()`` (see
-            :meth:`BaseElementTranslator.to_rftrack <laura.translator.converters.base.BaseElementTranslator.to_rftrack>`).
+        Brho, momentum, energy, particle:
+            Reference momentum, forwarded to every element as RF-Track's momentum over charge; see
+            :meth:`_rftrack_p_q`.
+        P_Q: float, optional
+            Deprecated: momentum over charge [MV/c], ``Brho * c / 1e6``.
         save: bool
             If ``True``, also write a standalone Python script reconstructing
-            this lattice to ``{self.directory}/{self.name}.py`` (see
+            this lattice to ``{self.directory}/{self.name}.rftrack.py`` (see
             :func:`_save_rftrack_py_file`).
         sc_nsteps: int
             If ``> 0``, apply this many evenly-spaced space-charge kicks per
@@ -1479,6 +1567,7 @@ class SectionLatticeTranslator(SectionLattice):
         from ..conversion_rules.codes.rftrack_conversion import get_rftrack
 
         rft = get_rftrack()
+        P_Q = self._rftrack_p_q(P_Q, Brho, momentum, energy, particle)
         elem_dict = self._translate(self.create_drifts().values())
         lattice = rft.Lattice()
         for d in elem_dict.values():
@@ -1497,7 +1586,14 @@ class SectionLatticeTranslator(SectionLattice):
         return lattice
 
     def to_rftrack_volume(
-        self, P_Q: float = float("nan"), save: bool = False
+        self,
+        *,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+        P_Q: float | None = None,
+        save: bool = False,
     ) -> object:
         """
         Create an RF-Track ``Volume`` (time-integration environment) for
@@ -1512,11 +1608,11 @@ class SectionLatticeTranslator(SectionLattice):
 
         Parameters
         ----------
-        P_Q: float
-            Beam reference momentum-over-charge [MV/c]; see :func:`to_rftrack`.
+        Brho, momentum, energy, particle, P_Q:
+            See :func:`to_rftrack`.
         save: bool
             If ``True``, also write a standalone Python script reconstructing
-            this Volume to ``{self.directory}/{self.name}.py``.
+            this Volume to ``{self.directory}/{self.name}.rftrack.py``.
 
         Returns
         -------
@@ -1526,6 +1622,7 @@ class SectionLatticeTranslator(SectionLattice):
         from ..conversion_rules.codes.rftrack_conversion import get_rftrack
 
         rft = get_rftrack()
+        P_Q = self._rftrack_p_q(P_Q, Brho, momentum, energy, particle)
         elem_dict = self._translate()
         first = next(iter(elem_dict.values())).physical
         origin, R0 = np.asarray(first.start.array, dtype=float), first.rotation_matrix # noqa N803
@@ -1582,7 +1679,7 @@ class SectionLatticeTranslator(SectionLattice):
         placements: Optional[dict] = None,
     ) -> None:
         """
-        Write a standalone Python script to ``{self.directory}/{self.name}.py``
+        Write a standalone Python script to ``{self.directory}/{self.name}.rftrack.py``
         that reconstructs this lattice using only ``RF_Track``/``numpy``.
 
         Parameters
@@ -1630,7 +1727,7 @@ class SectionLatticeTranslator(SectionLattice):
             else "lattice = rft.Lattice()"
         )
         lines += appends
-        with open(f"{self.directory}/{self.name}.py", "w") as f:
+        with open(f"{self.directory}/{self.name}.rftrack.py", "w") as f:
             f.write("\n".join(lines) + "\n")
 
     @staticmethod
@@ -1755,7 +1852,15 @@ class SectionLatticeTranslator(SectionLattice):
             dtype=float64,
         )
 
-    def to_cheetah(self, save=False, Brho: float = 0.0) -> "Segment":
+    def to_cheetah(
+        self,
+        *,
+        save: bool = False,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
+    ) -> "Segment":
         """
         Create a Cheetah-compatible lattice segment object based on the lattice information.
 
@@ -1763,9 +1868,8 @@ class SectionLatticeTranslator(SectionLattice):
         ----------
         save: bool
             Flag to indicate whether to save the lattice to a file.
-        Brho: float
-            Rigidity ``p / q`` [T*m], negative for electrons, to normalise
-            solenoid strengths.
+        Brho, momentum, energy, particle:
+            Reference momentum, to normalise solenoid strengths; see :meth:`_reference`.
 
         Returns
         -------
@@ -1777,6 +1881,7 @@ class SectionLatticeTranslator(SectionLattice):
 
         self._check_elements_supported("cheetah")
         self._warn_dropped_wakes("Cheetah")
+        Brho = self._brho(Brho, momentum, energy, particle)
         if self.cheetah_patches and not hasattr(cheetah, "Patch"):
             warn("cheetah_patches needs Cheetah >= 0.8.5, which has Patch; the layout's steps and turns are left out.")
 
@@ -1823,16 +1928,17 @@ class SectionLatticeTranslator(SectionLattice):
         )
 
         if save:
-            full_segment.to_lattice_json(filepath=f"{self.directory}/{self.name}.json")
+            full_segment.to_lattice_json(filepath=f"{self.directory}/{self.name}.cheetah.json")
 
         return full_segment
 
     def to_xsuite(
         self,
         beam_length: int,
+        *,
         env: Any = None,
         particle_ref: Any = None,
-        save=True,
+        save: bool = False,
         turns: int = 1,
         field_maps: bool = False,
     ) -> "Line":
@@ -1997,12 +2103,15 @@ class SectionLatticeTranslator(SectionLattice):
         if isinstance(particle_ref, xt.Particles):
             line.particle_ref = particle_ref
         if save:
-            line.to_json(f"{self.directory}/{self.name}.json")
+            line.to_json(f"{self.directory}/{self.name}.xsuite.json")
         return line
 
     def to_impactx(
         self,
+        *,
         model: str = "exact",
+        Brho: float | None = None,
+        momentum: float | None = None,
         energy: float | None = None,
         particle: str = "electron",
         save: bool = False,
@@ -2017,9 +2126,8 @@ class SectionLatticeTranslator(SectionLattice):
         model: str
             Fidelity tier, ``"linear"``, ``"paraxial"`` or ``"exact"``; see
             :func:`~laura.translator.conversion_rules.codes.impactx_conversion.tier`.
-        energy: float, optional
-            Total energy of the design particle [eV]; defaults to
-            :attr:`reference_energy`.
+        Brho, momentum, energy:
+            Reference momentum; see :meth:`_reference`.
         particle: str
             Design particle.
         save: bool
@@ -2035,7 +2143,8 @@ class SectionLatticeTranslator(SectionLattice):
         from ..conversion_rules.codes.impactx_conversion import reference
 
         self._check_elements_supported("impactx")
-        energy = self.reference_energy if energy is None else energy
+        ref = self._reference(Brho, momentum, energy, particle)
+        energy = ref.energy if ref else None
         charge = abs(reference(None, particle)["charge"])
         elements = []
         for d in self._translate(self.create_drifts().values()).values():
@@ -2092,9 +2201,13 @@ class SectionLatticeTranslator(SectionLattice):
 
     def to_madx(
         self,
+        *,
         beam: Dict[str, Any] | None = None,
         refer: str = "entry",
-        Brho: float = 0.0,
+        Brho: float | str | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
     ) -> str:
         """
         Create a MAD-X-compatible ``SEQUENCE`` definition based on the lattice
@@ -2109,9 +2222,9 @@ class SectionLatticeTranslator(SectionLattice):
             Its energy converts ``MatrixTransform`` maps to MAD-X's (t, pt).
         refer: str
             Gives a reference position for element placement, related to the ``at=`` parameter.
-        Brho: float
-            Rigidity ``p / q`` [T*m], negative for electrons, to normalise
-            solenoid strengths.
+        Brho, momentum, energy, particle:
+            Reference momentum, to normalise solenoid strengths; see :meth:`_reference`. ``Brho``
+            may also name a MAD-X variable.
 
         Returns
         -------
@@ -2122,6 +2235,8 @@ class SectionLatticeTranslator(SectionLattice):
         """
         self._warn_dropped_wakes("MAD-X")
         self._check_elements_supported("madx")
+        if not isinstance(Brho, str):
+            Brho = self._brho(Brho, momentum, energy, particle)
         elem_dict = self._translate(self.create_drifts().values())
         svals = self.get_s_values(as_dict=True, at_entrance=True)
         exit_svals = self.get_s_values(as_dict=True, at_entrance=False)
@@ -2225,11 +2340,15 @@ class SectionLatticeTranslator(SectionLattice):
 
     def to_bdsim(
         self,
-        save=False,
+        *,
+        save: bool = False,
         beam=None,
         charge_sign: int | float = 1,
         integrator_set: str = "bdsimmatrix",
-        Brho: float = 0.0,
+        Brho: float | None = None,
+        momentum: float | None = None,
+        energy: float | None = None,
+        particle: str | None = None,
         rf_slices_per_wavelength: int = 10,
     ) -> "Machine":
         """
@@ -2247,11 +2366,10 @@ class SectionLatticeTranslator(SectionLattice):
         integrator_set: str
             BDSIM ``integratorSet`` option the lattice will be tracked with; see
             :meth:`~laura.translator.converters.base.BaseElementTranslator.to_bdsim`.
-        Brho: float
-            Magnetic rigidity [T*m] of the reference particle at the start of
-            the section, for solenoids. BDSIM scales ``ks`` by its design
-            rigidity, which it raises through each cavity, so this is raised
-            the same way.
+        Brho, momentum, energy, particle:
+            Reference momentum at the start of the section, for solenoids; see :meth:`_reference`. BDSIM
+            scales ``ks`` by its design rigidity, which it raises through each cavity, so this is raised the
+            same way.
         rf_slices_per_wavelength: int
             Slices each RF cavity is written as, per RF wavelength; see
             :meth:`~laura.translator.converters.cavity.RFCavityTranslator.to_bdsim`.
@@ -2271,6 +2389,7 @@ class SectionLatticeTranslator(SectionLattice):
         from ..utils.functions import bdsim_functional_definitions
 
         self._check_elements_supported("bdsim")
+        Brho = self._brho(Brho, momentum, energy, particle)
         elem_dict = self._translate(self.create_drifts().values())
         elements = []
         if any(

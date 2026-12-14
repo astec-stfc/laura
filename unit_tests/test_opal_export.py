@@ -205,7 +205,7 @@ def test_opal_design_energy_after_a_cavity_is_its_gain(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        section.to_opal(energy=5.0)
+        section.to_opal(momentum=5e6)
     assert seen["Q1"] == pytest.approx(5.0)
     # |int cos(kz) exp(ikz)| over two wavelengths is one wavelength, at 10 MV/m
     assert seen["Q2"] == pytest.approx(5.0 + 10 * WAVELENGTH, rel=1e-4)
