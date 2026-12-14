@@ -80,9 +80,13 @@ gpt = [
     "easygdf",
 ]
 
+rftrack = [
+    "RF-Track>=2.7.4",
+]
+
 # Full install of all supported simulation codes for conversion
 conversion = [
-    "laura-accelerator[xsuite,ocelot,cheetah,wake_t,bmad,madx,gpt,bdsim]",
+    "laura-accelerator[xsuite,ocelot,cheetah,wake_t,bmad,madx,gpt,bdsim,rftrack]",
 ]
 
 # Naming-convention linting and the AST codemod used to apply renames.

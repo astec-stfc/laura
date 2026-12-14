@@ -97,9 +97,14 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
             body += f"{line_name}: LINE = " + "{" + ", ".join(latt.keys()) + "};\n\n"
         return body
 
-    def to_pals(self) -> Dict[str, str]:
+    def to_pals(self, *, particle: str | None = None) -> Dict[str, str]:
         """
         Create one PALS document per machine layout.
+
+        Parameters
+        ----------
+        particle: str | None
+            Used only where neither the model nor the layout names a particle.
 
         Returns
         -------
@@ -108,6 +113,6 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
             that layout's sections as the branches of one lattice.
         """
         return {
-            name: self._layout_translator(layout).to_pals(particle=self.particle)
+            name: self._layout_translator(layout).to_pals(particle=self.particle or particle)
             for name, layout in self.lattices.items()
         }
