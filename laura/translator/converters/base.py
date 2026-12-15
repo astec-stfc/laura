@@ -125,6 +125,31 @@ def elegant_line(head: str, terms) -> str:
     return f"{lines}{head};\n"
 
 
+def wake_weight(element, field) -> float:
+    """
+    How many times the wake table `field` is applied over `element`, in every code:
+    ``length / reference_length`` for a table over that length of
+    structure, else once per cell. A zero-length element has
+    nothing to scale by, so it takes the per-cell rule.
+
+    Parameters
+    ----------
+    element:
+        The element with the wake: a LAURA element or its translator.
+    field: FieldMap or str
+        Its wake; a file path has no ``reference_length``, so it is applied per cell.
+
+    Returns
+    -------
+    float
+        The number of wake tables `element` adds up to.
+    """
+    reference_length = getattr(field, "reference_length", None)
+    if reference_length and element.physical.length:
+        return element.physical.length / reference_length
+    return getattr(getattr(element, "cavity", None), "n_cells", None) or 1
+
+
 class BaseElementTranslator(PhysicalBaseElement):
     """
     Translator class for converting a :class:`~laura.models.element.Element` instance into a string or
@@ -2248,21 +2273,8 @@ class BaseElementTranslator(PhysicalBaseElement):
 
     @property
     def wake_weight(self) -> float:
-        """
-        How many times the wake table is applied over this element, in every code:
-        ``length / reference_length`` for a table over that length of structure
-        (a fraction for a per-module table on each of its cavities, as Ocelot
-        spreads one over the module), else once per cell. A zero-length element
-        has nothing to scale by, so it takes the per-cell rule.
-
-        Returns
-        -------
-        float
-            The number of wake tables this element adds up to.
-        """
-        if self._reference_length:
-            return self.physical.length / self._reference_length
-        return getattr(getattr(self, "cavity", None), "n_cells", None) or 1
+        """How many times the wake table is applied over this element: :func:`wake_weight`."""
+        return wake_weight(self, self.simulation.wakefield_definition)
 
     def _bmad_sr_wake(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """

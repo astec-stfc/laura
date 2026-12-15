@@ -109,7 +109,10 @@ def from_table(data: np.ndarray) -> list[WakeComponent]:
 
 
 def to_table(components: list[WakeComponent]) -> np.ndarray:
-    """The two-column table of `components`, the inverse of :func:`from_table`."""
+    """The two-column table of `components`, the inverse of :func:`from_table`, with 00 first."""
+    components = sorted(components, key=lambda c: c.nm != 0)
+    if not components or components[0].nm != 0:
+        components = [WakeComponent(nm=0), *components]
     blocks = [np.array([[len(components), 0]], dtype=float)]
     for c in components:
         blocks.append(
@@ -145,9 +148,7 @@ def _at_zero(table) -> float:
 
 def has_tables(components: list[WakeComponent]) -> bool:
     """Whether any of `components` has a sampled W0 or W1 table, which :func:`to_3d_wake` needs."""
-    return any(
-        w is not None and len(w) > 1 for c in components for w in (c.W0, c.W1)
-    )
+    return any(w is not None and len(w) > 1 for c in components for w in (c.W0, c.W1))
 
 
 def to_3d_wake(

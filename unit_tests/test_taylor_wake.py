@@ -142,6 +142,22 @@ def test_folding_keeps_what_ocelot_does_with_it(tmp_path):
         assert _close(again[axis], full[axis])
 
 
+def test_ocelot_gets_the_components_in_any_order(tmp_path):
+    """Ocelot takes the component at index 0 as absent unless it is 00, and as 00 if there is none: listed
+    first, a dipole component was dropped, or alone, it was the longitudinal wake."""
+    for name, components in (("ordered", _foldable()), ("reversed", _foldable()[::-1]), ("dipole", _foldable()[1:])):
+        np.savetxt(tmp_path / f"{name}.dat", taylor.to_table(components))
+    for offset, axis in (({}, 2), ({"x": 1e-3}, 0), ({"y": 1e-3}, 1)):
+        _, ordered = _ocelot_kicks(tmp_path / "ordered.dat", **offset)
+        _, reversed_ = _ocelot_kicks(tmp_path / "reversed.dat", **offset)
+        assert np.array_equal(reversed_[axis], ordered[axis])
+    _, dipole = _ocelot_kicks(tmp_path / "dipole.dat")
+    assert not dipole[2].any()  # on axis, no 00: no energy loss
+    _, dipole = _ocelot_kicks(tmp_path / "dipole.dat", x=1e-3)
+    _, ordered = _ocelot_kicks(tmp_path / "ordered.dat", x=1e-3)
+    assert _close(dipole[0], ordered[0], 1e-9)
+
+
 def _fold(components):
     z, w = taylor.to_3d_wake(components)
     return z, w["Wz"], w["Wx"], w["Wy"]
