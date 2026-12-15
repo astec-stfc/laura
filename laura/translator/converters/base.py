@@ -125,6 +125,31 @@ def elegant_line(head: str, terms) -> str:
     return f"{lines}{head};\n"
 
 
+def wake_weight(element, field) -> float:
+    """
+    How many times the wake table `field` is applied over `element`, in every code:
+    ``length / reference_length`` for a table over that length of
+    structure, else once per cell. A zero-length element has
+    nothing to scale by, so it takes the per-cell rule.
+
+    Parameters
+    ----------
+    element:
+        The element with the wake: a LAURA element or its translator.
+    field: FieldMap or str
+        Its wake; a file path has no ``reference_length``, so it is applied per cell.
+
+    Returns
+    -------
+    float
+        The number of wake tables `element` adds up to.
+    """
+    reference_length = getattr(field, "reference_length", None)
+    if reference_length and element.physical.length:
+        return element.physical.length / reference_length
+    return getattr(getattr(element, "cavity", None), "n_cells", None) or 1
+
+
 class BaseElementTranslator(PhysicalBaseElement):
     """
     Translator class for converting a :class:`~laura.models.element.Element` instance into a string or
@@ -1000,8 +1025,11 @@ class BaseElementTranslator(PhysicalBaseElement):
         if isinstance(wake, str):
             warn(f"RF-Track: wake of {self.name} dropped (file not read)")
             return None
+        if wake.z_values is None:
+            warn(f"RF-Track: wake of {self.name} dropped (no sampled wake, only R, L or Cinv)")
+            return None
+        wake._warn_dropped_wake("RF-Track")
         if not length:
-            # once, on the WAKE_HOST_LENGTH Drift that to_rftrack puts after the element
             return fields_rftrack.wakefield_1d_args(wake, factor=1 / WAKE_HOST_LENGTH)
         if getattr(wake, "reference_length", None):
             return fields_rftrack.wakefield_1d_args(
@@ -2232,6 +2260,21 @@ class BaseElementTranslator(PhysicalBaseElement):
             except Exception:
                 return False
         return True
+
+    @property
+    def _reference_length(self) -> float | None:
+        """
+        Length of structure the wake table covers [m], if it says so and this element
+        has a length to scale it by; a zero-length element applies it per cell.
+        """
+        if not self.physical.length:
+            return None
+        return getattr(self.simulation.wakefield_definition, "reference_length", None) or None
+
+    @property
+    def wake_weight(self) -> float:
+        """How many times the wake table is applied over this element: :func:`wake_weight`."""
+        return wake_weight(self, self.simulation.wakefield_definition)
 
     def _bmad_sr_wake(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """
