@@ -1124,7 +1124,8 @@ class SectionLatticeTranslator(SectionLattice):
         Parameters
         ----------
         Brho, momentum, energy, particle:
-            Reference momentum at the start of the section; see :meth:`_reference`.
+            Reference momentum at the start of the section; see :meth:`_reference`. ``particle``
+            also sets the rest energy that turns it into OPAL's kinetic ``DESIGNENERGY``.
         breakstr: str
             String for separating sections in the lattice file.
 
@@ -1136,7 +1137,7 @@ class SectionLatticeTranslator(SectionLattice):
         self._check_elements_supported("opal")
         self._warn_dropped_wakes("OPAL")
         ref = self._reference(Brho, momentum, energy, particle)
-        pc = ref.momentum / 1e6 if ref else 0.0  # OPAL's design energy is pc [MeV]
+        pc = ref.momentum / 1e6 if ref else 0.0  # the momentum [MeV/c]; DipoleTranslator.to_opal makes it OPAL's kinetic DESIGNENERGY
         check_dict = [
             "option",
             "distribution",
@@ -1161,9 +1162,14 @@ class SectionLatticeTranslator(SectionLattice):
         dt = self.opal_headers["track"].DT
         # with staged steps, the longest one fits a thin element into every stage
         dt = max(dt) if isinstance(dt, (list, tuple)) else dt
+        shortfall = 0.0
+        from beamphysics.species import mass_of
+
+        rest_energy = mass_of(particle or "electron") / 1e6
         for d in elem_dict.values():
             d.opal_version = self.opal_version
             d.opal_time_step = float(dt)
+            d.opal_rest_energy = rest_energy
             if isinstance(d, RFCavityTranslator):
                 pc += cavity_energy_gain(d)
             if d.subelement:
@@ -1176,14 +1182,16 @@ class SectionLatticeTranslator(SectionLattice):
                 )
             else:
                 sval = svals[d.name] - s0
+            sval -= shortfall
             stnew = d.to_opal(sval=sval, designenergy=pc)
             if len(stnew) > 0:
                 written.append(d.name)
                 fulltext += stnew
             # ZSTOP is a path length, like ELEMEDGE: after a bend the path is longer than z
             phys = d.physical
+            shortfall += getattr(d, "opal_s_shortfall", lambda: 0.0)()
             if not d.subelement and phys.s is not None:
-                zstops.append(phys.s + phys.length / 2.0 - s0)
+                zstops.append(phys.s + phys.length / 2.0 - s0 - shortfall)
             else:
                 zstops.append(phys.end.z - z0)
         zstop = max(zstops)
@@ -1605,10 +1613,10 @@ class SectionLatticeTranslator(SectionLattice):
         P_Q = self._rftrack_p_q(P_Q, Brho, momentum, energy, particle)
         elem_dict = self._translate()
         first = next(iter(elem_dict.values())).physical
-        origin, R0 = ( # noqa N803
+        origin, R0 = (  # noqa N803
             np.asarray(first.start.array, dtype=float),
             first.rotation_matrix,
-        )  
+        )
         volume = rft.Volume()
         placements = {}
         for name, d in elem_dict.items():
