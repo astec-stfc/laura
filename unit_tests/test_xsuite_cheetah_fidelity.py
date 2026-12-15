@@ -201,6 +201,7 @@ def test_cheetah_auto_takes_the_same_subsample_whatever_torch_was_seeded_with():
         for i in range(40)
     ]
     segment = _section(quads).to_cheetah()
+    torch.manual_seed(0)
     beam = cheetah.ParticleBeam.from_twiss(
         num_particles=2000, energy=torch.tensor(1e9), beta_x=torch.tensor(3.0),
         beta_y=torch.tensor(3.0), sigma_p=torch.tensor(2e-2),
