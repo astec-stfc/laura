@@ -1137,7 +1137,7 @@ class SectionLatticeTranslator(SectionLattice):
         self._check_elements_supported("opal")
         self._warn_dropped_wakes("OPAL")
         ref = self._reference(Brho, momentum, energy, particle)
-        pc = ref.momentum / 1e6 if ref else 0.0  # OPAL's design energy is pc [MeV]
+        pc = ref.momentum / 1e6 if ref else 0.0  # the momentum [MeV/c]; DipoleTranslator.to_opal makes it OPAL's kinetic DESIGNENERGY
         check_dict = [
             "option",
             "distribution",

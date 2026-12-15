@@ -1006,7 +1006,7 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         sval: float
             S-position of the element
         designenergy: float, optional
-            Beam energy at element in MeV
+            Reference momentum at the element [MeV/c]; written as OPAL's kinetic ``DESIGNENERGY``
 
         Returns
         -------
@@ -1655,7 +1655,7 @@ class SolenoidTranslator(BaseElementTranslator):
         sval: float
             S-position of the element
         designenergy: float, optional
-            Beam energy at element in MeV
+            Reference momentum at the element [MeV/c]
 
         Returns
         -------

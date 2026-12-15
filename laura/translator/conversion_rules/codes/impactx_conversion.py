@@ -370,7 +370,7 @@ def build_cavity(t, model, ref) -> list:
     p1 = sqrt((hypot(p0c, mass) + voltage * cos_phi) ** 2 - mass**2)
     target, _, exit, _ = t.rf_focusing(length, voltage, cos_phi, p0c, p1)
     # kicks as ELEGANT's N_KICKS and Xsuite's num_kicks
-    # the slices share the cavity's name, so a program setting an absolute V on a linac cavity would set it on each
+    # the slices share the cavity's name, so a program finds them all; SIMBA shares a programmed V by each slice's V
     cells = t.get_cells() or 0
     n = 3 * cells if cells > 1 else 1
     if n > 1:
