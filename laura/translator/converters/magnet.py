@@ -44,9 +44,7 @@ GPT_HARD_EDGE_B1 = 300.0
 MAP_SOLENOID_RADIUS = {"astra": 0.001, "opal": 0.005, "gpt": 0.001, "rftrack": 0.001}
 """Least current-sheet radius, as a fraction of its length, of a solenoid without a field
 map; unless ``coil_radius`` is larger, the radius used. It departs from a hard edge by about
-half of it. Below it the code's own numerics depart by more: ASTRA's (first order) at 0.0005,
-OPAL's (Fourier rebuild, third order) at 0.002-0.003; GPT showed none down to 0.0005, and
-RF-Track loses every particle at R = 0."""
+half of it."""
 
 
 def solenoid_sheet_radius(magnetic, length: float, code: str) -> float:
@@ -522,9 +520,9 @@ class MagnetTranslator(MultipoleStrengthTranslator):
             z_m=float(field_ref_pos[2]) + self.dz,
             k1=self.k1,
             k2=self.k2,
-            grad_t_per_m=self.magnetic.gradient
-            if self.magnetic.gradient is not None
-            else 0.0,
+            grad_t_per_m=(
+                self.magnetic.gradient if self.magnetic.gradient is not None else 0.0
+            ),
         )
 
 
@@ -729,7 +727,8 @@ class DipoleTranslator(MultipoleStrengthTranslator):
                     "default": 1e6,
                 }
             else:
-                params["D_radius"] = {"value": 1 * self.magnetic.rho, "default": 1e6}
+                # ASTRA bends a positive radius towards -x; LAURA lays a positive angle out towards +x
+                params["D_radius"] = {"value": -1 * self.magnetic.rho, "default": 1e6}
             return self._write_astra_dictionary(params, n)
         else:
             return ""
@@ -745,8 +744,11 @@ class DipoleTranslator(MultipoleStrengthTranslator):
             Dipole corner positions
         """
         corners = [0, 0, 0, 0]
-        rotation = self.physical.global_rotation.theta
-        theta = self.e1 + rotation
+        # faces square to the beam lie at its heading, theta = -dx/dz; e1 turns the entrance face towards the bend
+        # and e2 the exit face back. global_rotation alone was 0 here, which put a dipole entered at an angle, the
+        # second of a chicane, square to z: ASTRA's beam took 18 ps more through a 0.1 rad chicane
+        rotation = self.physical.rotation.theta + self.physical.global_rotation.theta
+        theta = rotation - self.e1
         corners[0] = np.array(
             list(
                 map(
@@ -775,7 +777,7 @@ class DipoleTranslator(MultipoleStrengthTranslator):
                 )
             )
         )
-        theta = self.magnetic.KnL(0) - self.e2 + rotation
+        theta = rotation - self.magnetic.KnL(0) + self.e2
         corners[1] = np.array(
             list(
                 map(
@@ -976,6 +978,25 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         else:
             return ccs
 
+    def _opal_straight_length(self) -> float | None:
+        """The straight length of the magnet OPAL's ``rbend`` takes as ``l``, where LAURA's is the arc; ``None`` for
+        anything written as another type (an ``sbend`` takes the arc)."""
+        theta = self.magnetic.KnL(0)
+        if self.e1 == self.e2 or not self.physical.length or theta == 0:
+            return None
+        if self._convert_type_opal(self.hardware_type).lower() != "rbend":
+            return None
+        return (
+            self.physical.length / theta * (np.sin(self.e1) + np.sin(theta - self.e1))
+        )
+
+    def opal_s_shortfall(self) -> float:
+        """How much less than the beam's path OPAL's s advances through this magnet:
+        through an ``rbend`` its straight length, so every ``ELEMEDGE`` after it is that much shorter.
+        """
+        straight = self._opal_straight_length()
+        return 0.0 if straight is None else self.physical.length - straight
+
     def to_opal(self, sval: float, designenergy: float | None = None) -> str:
         """
         Generates a string representation of the object's properties in the OPAL format.
@@ -985,7 +1006,7 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         sval: float
             S-position of the element
         designenergy: float, optional
-            Beam energy at element in MeV
+            Reference momentum at the element [MeV/c]; written as OPAL's kinetic ``DESIGNENERGY``
 
         Returns
         -------
@@ -1003,16 +1024,21 @@ class DipoleTranslator(MultipoleStrengthTranslator):
             or self.magnetic.KnL(0) == 0
         ):
             return ""
+        overrides = self._opal_alignment()
+        if etype == "rbend":
+            overrides["l"] = self._opal_straight_length()
         for key, value in self._dump_items(
             self._convert_keyword_opal,
             elements_opal[etype],
-            overrides=self._opal_alignment(),
+            overrides=overrides,
         ):
             if key in ("k1", "k2", "k3", "k4", "k5", "k6"):
                 value = getattr(self, f"{key}l")
             wholestring += f", {key} = {self._flag(self._angle_token(value))}"
         if etype == "monitor":
             wholestring += f', OUTFN = "{self.name}_opal"'
+        if designenergy:  # the momentum [MeV/c]; OPAL's is kinetic, so it bent a 5 MeV/c bunch 10% too far
+            designenergy = float(np.hypot(designenergy, self.opal_rest_energy) - self.opal_rest_energy)
         wholestring += f", DESIGNENERGY = {designenergy}"
         wholestring += f", ELEMEDGE = {sval}"
         wholestring += ', FMAPFN = "1DPROFILE1-DEFAULT";\n'
@@ -1387,9 +1413,11 @@ class SolenoidTranslator(BaseElementTranslator):
                 },
                 # smoothing a generated (exact) map would only widen its edge
                 "S_smooth": {
-                    "value": 0
-                    if self.simulation.field_definition is None
-                    else self.simulation.smooth,
+                    "value": (
+                        0
+                        if self.simulation.field_definition is None
+                        else self.simulation.smooth
+                    ),
                     "default": 10,
                 },
                 "S_xoff": {"value": field_ref_pos[0] + self.dx, "default": 0},
@@ -1627,7 +1655,7 @@ class SolenoidTranslator(BaseElementTranslator):
         sval: float
             S-position of the element
         designenergy: float, optional
-            Beam energy at element in MeV
+            Reference momentum at the element [MeV/c]
 
         Returns
         -------
