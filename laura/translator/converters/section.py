@@ -2343,7 +2343,9 @@ class SectionLatticeTranslator(SectionLattice):
 
         return beamline
 
-    def to_hipace(self, *, include_ions: bool = False, directory: str | None = None) -> dict[str, dict]:
+    def to_hipace(
+        self, *, include_ions: bool = False, directory: str | None = None, beam_gamma: float | None = None
+    ) -> dict[str, dict]:
         """
         HiPACE++ input parameters for each plasma stage and plasma lens, one run
         each; see :func:`~laura.translator.converters.plasma.PlasmaTranslator.to_hipace`.
@@ -2354,6 +2356,9 @@ class SectionLatticeTranslator(SectionLattice):
             Model the background ions as mobile
         directory : str or None
             Where to write the density files of ``custom`` profiles
+        beam_gamma : float or None
+            Lorentz factor of the incoming beam's slowest particles: fixes the time step
+            of a laser stage whose ``dt_bunch`` is ``auto``
 
         Returns
         -------
@@ -2364,7 +2369,9 @@ class SectionLatticeTranslator(SectionLattice):
         stages = {}
         for element in self._translate(self.create_drifts().values()).values():
             if element.hardware_type.lower() in ("plasma", "plasmalens"):
-                stages[element.name] = element.to_hipace(include_ions=include_ions, directory=directory)
+                stages[element.name] = element.to_hipace(
+                    include_ions=include_ions, directory=directory, beam_gamma=beam_gamma
+                )
             elif "drift" not in element.hardware_type.lower() and self.verbose:
                 warn(f"Element type {element.hardware_type} not supported for HiPACE++; "
                      f"skipping {element.name}")

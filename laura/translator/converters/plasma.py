@@ -4,7 +4,7 @@ from typing import Any
 from warnings import warn
 
 import numpy as np
-from scipy.constants import c, e, physical_constants
+from scipy.constants import c, e, epsilon_0, m_e, physical_constants
 
 from laura.models.laser import LaserElement
 from laura.models.plasma import PlasmaElement
@@ -19,6 +19,9 @@ _HIPACE_ELEMENTS = {"electron": "electron", "positron": "positron", "hydrogen": 
 
 _HIPACE_MAX_STEP = 10**9
 """``max_step`` for an adaptive time step; HiPACE++ stops at ``max_time`` long before."""
+
+_HIPACE_NT_PER_BETATRON = 20
+"""HiPACE++'s default ``hipace.nt_per_betatron``: adaptive steps per betatron period."""
 
 
 class PlasmaTranslator(BaseElementTranslator):
@@ -124,7 +127,9 @@ class PlasmaTranslator(BaseElementTranslator):
         )
         return obj
 
-    def to_hipace(self, include_ions: bool = False, directory: str | None = None) -> dict:
+    def to_hipace(
+        self, include_ions: bool = False, directory: str | None = None, *, beam_gamma: float | None = None
+    ) -> dict:
         """
         HiPACE++ input parameters this stage defines: box, grid, run length,
         plasma species and laser. The beam, diagnostics and numerics are left to
@@ -135,7 +140,8 @@ class PlasmaTranslator(BaseElementTranslator):
         neutrality is explicit: the background electrons carry an immobile
         neutralising background unless ``include_ions`` makes the ions mobile,
         and ionizable atoms starting at level *k* come with *k* electrons each,
-        mobile, in ``atom_electrons``. Freed electrons go to ``injected``.
+        mobile, in ``atom_electrons``. Freed electrons go to ``injected``, but
+        HiPACE++ is quasi-static and cannot trap them (warns).
 
         Parameters
         ----------
@@ -143,6 +149,9 @@ class PlasmaTranslator(BaseElementTranslator):
             Model the background ions as mobile protons, as FBPIC's ``include_ions``
         directory : str or None
             Where to write the openPMD density files of a ``custom`` profile
+        beam_gamma : float or None
+            Lorentz factor of the incoming beam's slowest particles, for the fixed time
+            step a laser stage needs when ``dt_bunch`` is ``auto`` (see :func:`~_hipace_box`)
 
         Returns
         -------
@@ -153,10 +162,11 @@ class PlasmaTranslator(BaseElementTranslator):
         ------
         ValueError
             If the box or grid is unset, a ``custom`` profile has no ``directory``, a laser stage
-            asks for an adaptive time step, or :func:`~_hipace_laser` refuses the laser
+            asks for an adaptive time step without ``beam_gamma``, or :func:`~_hipace_laser`
+            refuses the laser
         """
         sim, plas, laser = self.simulation, self.plasma, self.laser
-        params = self._hipace_box()
+        params = self._hipace_box(beam_gamma)
 
         names = []
 
@@ -195,8 +205,12 @@ class PlasmaTranslator(BaseElementTranslator):
                     f"{self.name} sets ionizable but no ionization_element. Give "
                     "the atomic symbol of the gas to ionize, e.g. 'N' or 'He'."
                 )
-            if plas.ionization_max_level is not None and self.verbose:
+            if plas.ionization_max_level is not None:
                 warn(f"{self.name}: HiPACE++ has no maximum ionization level; it is ignored.")
+            warn(
+                f"{self.name}: HiPACE++ is quasi-static and cannot trap the electrons ionization "
+                "frees, so it injects no witness; use a PIC code such as FBPIC or WarpX for that."
+            )
             n_atoms = float(plas.ionization_density or plas.density)
             level = plas.ionization_initial_level or 0
             gas = column | {"radius": sim.p_rmax_ionizable}
@@ -305,8 +319,15 @@ class PlasmaTranslator(BaseElementTranslator):
             params["lasers.n_cell"] = [2 * sim.laser_envelope_n_radial] * 2
         return params
 
-    def _hipace_box(self) -> dict:
-        """HiPACE++ box, grid, run length, time step and dump period of this stage."""
+    def _hipace_box(self, beam_gamma: float | None = None) -> dict:
+        """
+        HiPACE++ box, grid, run length, time step and dump period of this stage.
+
+        ``dt_bunch: auto`` is HiPACE++'s adaptive step, which it refuses with a laser.
+        There, HiPACE++'s own rule (``nt_per_betatron`` = 20 steps per betatron period
+        ``2 pi sqrt(2 gamma) / omega_p`` at the nominal density) is applied once, to
+        ``beam_gamma``: a fixed step, finer than needed once the beam gains energy.
+        """
         sim = self.simulation
         zmin, zmax = sim.min_longitudinal_position, sim.max_longitudinal_position
         if not (sim.r_max > 0 and sim.n_radial > 0 and sim.n_longitudinal > 0 and zmax > zmin):
@@ -322,12 +343,17 @@ class PlasmaTranslator(BaseElementTranslator):
             "geometry.prob_hi": [sim.r_max, sim.r_max, zmax],
             "hipace.max_time": max_time,
         }
-        if str(sim.dt_bunch).lower() == "auto":
-            if self.laser is not None:
+        dt = sim.dt_bunch
+        if str(dt).lower() == "auto" and self.laser is not None:
+            if not beam_gamma:
                 raise ValueError(
-                    f"{self.name}: HiPACE++ cannot take an adaptive time step with a "
-                    "laser; set simulation.dt_bunch to a number of seconds."
+                    f"{self.name}: HiPACE++ cannot take an adaptive time step with a laser, and "
+                    "without an incoming beam there is no betatron period to fix one from; set "
+                    "simulation.dt_bunch to a number of seconds."
                 )
+            omega_p = np.sqrt(self.plasma.density * e**2 / (epsilon_0 * m_e))
+            dt = 2 * pi * np.sqrt(2 * beam_gamma) / omega_p / _HIPACE_NT_PER_BETATRON
+        if str(dt).lower() == "auto":
             params["hipace.dt"] = "adaptive"
             params["max_step"] = _HIPACE_MAX_STEP
             if sim.n_out > 1 and self.verbose:
@@ -336,8 +362,8 @@ class PlasmaTranslator(BaseElementTranslator):
                     f"n_out = {sim.n_out} dumps; only the first and last are written."
                 )
         else:
-            params["hipace.dt"] = float(sim.dt_bunch)
-            params["max_step"] = max(1, ceil(max_time / float(sim.dt_bunch)))
+            params["hipace.dt"] = float(dt)
+            params["max_step"] = max(1, ceil(max_time / float(dt)))
         params["diagnostic.output_period"] = max(1, params["max_step"] // max(sim.n_out, 1))
         return params
 
@@ -774,7 +800,9 @@ class PlasmaLensTranslator(PlasmaTranslator):
     laser: LaserElement | None = None
     """Unused; a plasma lens has no laser driver."""
 
-    def to_hipace(self, include_ions: bool = False, directory: str | None = None) -> dict:
+    def to_hipace(
+        self, include_ions: bool = False, directory: str | None = None, *, beam_gamma: float | None = None
+    ) -> dict:
         """
         The lens as a HiPACE++ run: the field ``B = g (y, -x, 0)`` of
         :attr:`~focusing_strength` *g* on every beam -- positive focuses
@@ -784,7 +812,7 @@ class PlasmaLensTranslator(PlasmaTranslator):
 
         Parameters
         ----------
-        include_ions, directory
+        include_ions, directory, beam_gamma
             As :func:`~PlasmaTranslator.to_hipace`, with :attr:`~wakefields`
 
         Returns
@@ -799,7 +827,7 @@ class PlasmaLensTranslator(PlasmaTranslator):
             HiPACE++ takes from the plasma density
         """
         if self.wakefields:
-            params = super().to_hipace(include_ions=include_ions, directory=directory)
+            params = super().to_hipace(include_ions=include_ions, directory=directory, beam_gamma=beam_gamma)
         else:
             params = self._hipace_box() | {"plasmas.names": "no_plasma"}
             if params["hipace.dt"] == "adaptive":

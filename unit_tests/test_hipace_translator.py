@@ -7,7 +7,7 @@ import subprocess
 
 import numpy as np
 import pytest
-from scipy.constants import c
+from scipy.constants import c, e, epsilon_0, m_e
 
 from laura.models.element import Drift, Plasma, PlasmaLens
 from laura.models.element_list import ElementList, SectionLattice
@@ -140,9 +140,21 @@ def test_laser_maps_to_a_gaussian_envelope():
     assert params["lasers.n_cell"] == [64, 64]
 
 
-def test_laser_needs_a_fixed_time_step():
+def test_laser_stage_fixes_hipaces_adaptive_step_from_the_beam():
     with pytest.raises(ValueError, match="adaptive"):
-        _hipace(_plasma(laser=_laser()))
+        _hipace(_plasma(laser=_laser()))  # no beam to take a betatron period from
+    params = _hipace(_plasma(laser=_laser(), simulation={"n_out": 4}), beam_gamma=200.0)
+    omega_p = np.sqrt(1e23 * e**2 / (epsilon_0 * m_e))
+    dt = 2 * np.pi * np.sqrt(2 * 200.0) / omega_p / 20  # HiPACE++'s nt_per_betatron = 20
+    assert params["hipace.dt"] == pytest.approx(dt)
+    assert params["max_step"] == int(np.ceil(0.012 / c / dt))
+    assert params["diagnostic.output_period"] == params["max_step"] // 4
+    assert _hipace(_plasma(), beam_gamma=200.0)["hipace.dt"] == "adaptive"  # no laser: HiPACE++ adapts
+
+
+def test_ionization_warns_that_hipace_traps_nothing():
+    with pytest.warns(UserWarning, match="cannot trap"):
+        _hipace(_plasma(density_profile=False, ionizable=True, ionization_element="N"))
 
 
 def test_unsupported_laser_profile_is_refused():
