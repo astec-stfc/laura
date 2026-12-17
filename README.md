@@ -2,6 +2,8 @@
 
 **LAURA** is a Python package for describing, simulating, and controlling particle accelerator lattices. It provides a standardized, extensible data model for elements, sections, layouts, and full machine models.
 
+📖 **Documentation:** [laura-accelerator.readthedocs.io](https://laura-accelerator.readthedocs.io/en/latest/)
+
 ---
 
 ## Architecture Overview
@@ -115,7 +117,7 @@ such as ASTRA, GPT, Elegant, CSRTrack, Ocelot, Cheetah, Xsuite, Wake-T, Genesis,
 **Example: Export a section to Elegant and Ocelot**
 
 ```python
-from laura.translator.converters.section import SectionLatticeTranslator
+from laura.translator import SectionLatticeTranslator
 
 translator = SectionLatticeTranslator.from_section(section)
 translator.directory = "./output"

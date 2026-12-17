@@ -31,22 +31,28 @@ class MyEnumMeta(enum.EnumMeta):
 
 
 class SddsTypes(enum.IntEnum, metaclass=MyEnumMeta):
+    """SDDS type codes, as the ``sdds`` module (SDDS >= 4, with the 64-bit types) numbers them."""
+
     SDDS_LONGDOUBLE = 1
     SDDS_DOUBLE = 2
     SDDS_REAL64 = 2
     SDDS_FLOAT = 3
     SDDS_REAL32 = 3
-    SDDS_LONG = 4
-    SDDS_INT32 = 4
-    SDDS_ULONG = 5
-    SDDS_UINT32 = 5
-    SDDS_SHORT = 6
-    SDDS_INT16 = 6
-    SDDS_USHORT = 7
-    SDDS_UINT16 = 7
-    SDDS_STRING = 8
-    SDDS_CHARACTER = 9
-    SDDS_NUM_TYPES = 9
+    SDDS_LONG64 = 4
+    SDDS_INT64 = 4
+    SDDS_ULONG64 = 5
+    SDDS_UINT64 = 5
+    SDDS_LONG = 6
+    SDDS_INT32 = 6
+    SDDS_ULONG = 7
+    SDDS_UINT32 = 7
+    SDDS_SHORT = 8
+    SDDS_INT16 = 8
+    SDDS_USHORT = 9
+    SDDS_UINT16 = 9
+    SDDS_STRING = 10
+    SDDS_CHARACTER = 11
+    SDDS_NUM_TYPES = 11
     SDDS_BINARY = 1
     SDDS_ASCII = 2
 

@@ -20,6 +20,8 @@ rfcavity:
   field_amplitude: gradient
 rfdeflectingcavity:
   field_amplitude: gradient
+crabcavity:
+  field_amplitude: gradient
 wiggler:
   peak_magnetic_field: b
   period: undulatorPeriod

@@ -11,6 +11,7 @@ import pytest
 
 from laura.models.element import Dipole, Drift, Octupole, Quadrupole, RFMultipole
 from laura.models.physical import PhysicalElement
+from laura.translator.converters.codes.bdsim import use_before_samplers
 from unit_tests.test_misalignment_export import section
 
 P0C, X0, Y0 = 1e9, 1e-3, 0.6e-3
@@ -45,6 +46,7 @@ def track(element, tmp_path, integrator_set="bdsimmatrix", trailing=()):
         )
     machine.AddSampler("all")
     machine.Write(str(tmp_path / "lat.gmad"))
+    use_before_samplers(str(tmp_path / "lat.gmad"))
     subprocess.run(
         ["bdsim", "--file=lat.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
         cwd=tmp_path, check=True, capture_output=True,

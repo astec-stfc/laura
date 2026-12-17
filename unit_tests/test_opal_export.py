@@ -205,8 +205,19 @@ def test_opal_design_energy_after_a_cavity_is_its_gain(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        section.to_opal(energy=5.0)
+        section.to_opal(momentum=5e6)
     assert seen["Q1"] == pytest.approx(5.0)
     # |int cos(kz) exp(ikz)| over two wavelengths is one wavelength, at 10 MV/m
     assert seen["Q2"] == pytest.approx(5.0 + 10 * WAVELENGTH, rel=1e-4)
     assert steps == {2e-12}  # the longest stage step
+
+
+@pytest.mark.parametrize("version, opalx", [
+    ("202210", False), ("2024.1.0", False), ("OPAL-2024.1.0", False), ("2022.1", False),
+    ("1.1.0", True), ("OPALX-1.1.0", True), ("opal-x", True), ("x1.0", True),
+])
+def test_is_opalx_reads_classic_dotted_versions_as_classic(version, opalx):
+    """Classic OPAL's dotted tags (2024.1.0, the simcodes image) used to read as OPAL-X, switching solenoid KS units."""
+    solenoid = translate(Solenoid(name="SOL", machine_area="S", physical={"length": 0.2}, magnetic={"length": 0.2}))
+    solenoid.opal_version = version
+    assert solenoid.is_opalx() is opalx

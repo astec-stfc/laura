@@ -2,6 +2,9 @@ from warnings import warn
 
 import numpy as np
 from pydantic import computed_field
+from scipy.integrate import trapezoid
+
+from laura.translator.utils.fields import FieldMap
 
 from ._generated import (
     _LaserElementBase,
@@ -17,6 +20,9 @@ from .constants import c, e, epsilon_0, m_e, pi
 class LaserElement(_LaserElementBase):
     """Laser info model."""
 
+    field_definition: str | FieldMap | None = None
+    """A ``LaserTimeProfile`` field-map file name, or the field map itself."""
+
     @property
     def pulse_duration_1e_field(self) -> float:
         """
@@ -28,6 +34,33 @@ class LaserElement(_LaserElementBase):
             Field 1/e half-width [s]
         """
         return self.pulse_duration_fwhm / np.sqrt(2 * np.log(2))
+
+    @property
+    def peak_power(self) -> float | None:
+        """
+        Peak power [W]: ``2*sqrt(ln2/pi) * E / tau_FWHM`` for a Gaussian pulse, or
+        ``E * max(Ex**2) / integral(Ex**2 dt)`` with a loaded time profile ``Ex(t)``,
+        whatever its units. None unless the pulse energy (and, without a profile,
+        the duration) is positive.
+        """
+        profile = self.field_definition
+        if isinstance(profile, FieldMap):
+            if self.pulse_energy is None or self.pulse_energy <= 0:
+                return None
+            t, ex2 = self.time_profile_squared()
+            return self.pulse_energy * ex2.max() / trapezoid(ex2, t)
+        if any(
+            p is None or p <= 0 for p in (self.pulse_energy, self.pulse_duration_fwhm)
+        ):
+            return None
+        return (
+            2 * np.sqrt(np.log(2) / pi) * self.pulse_energy / self.pulse_duration_fwhm
+        )
+
+    def time_profile_squared(self) -> tuple[np.ndarray, np.ndarray]:
+        """``(t, Ex**2)`` from the loaded time profile."""
+        profile = self.field_definition
+        return np.asarray(profile.t.value.val), np.asarray(profile.Ex.value.val) ** 2
 
     @computed_field
     @property
@@ -62,9 +95,7 @@ class LaserElement(_LaserElementBase):
                 "duration, to compute laser amplitude."
             )
             return 0
-        peak_power = (
-            2 * np.sqrt(np.log(2) / pi) * self.pulse_energy / self.pulse_duration_fwhm
-        )
+        peak_power = self.peak_power
         if str(self.polarization) == "circular":
             peak_power /= 2
         return ((e * self.wavelength) / (pi * m_e * c**2 * self.waist)) * np.sqrt(

@@ -50,9 +50,24 @@ def eval_expr(expr, context):
     if isinstance(expr, str):
         return resolve_path(context, expr)
 
-    op = OPS[expr["op"]]
     args = [eval_expr(a, context) for a in expr["args"]]
-    return op(*args)
+    if "call" in expr:
+        # A public method on the element, e.g. ``magnetic.current_to_k`` for a
+        # calibration curve; ``key`` picks one entry of a dict result.
+        if any(part.startswith("_") for part in expr["call"].split(".")):
+            raise ValueError(f"Cannot call private attribute '{expr['call']}'")
+        result = resolve_path(context, expr["call"])(*args)
+        return result[expr["key"]] if "key" in expr else result
+    return OPS[expr["op"]](*args)
+
+
+def expression_symbols(expr):
+    """The symbols (variable names and dotted paths) an expression reads."""
+    if isinstance(expr, str):
+        yield expr
+    elif isinstance(expr, dict):
+        for a in expr["args"]:
+            yield from expression_symbols(a)
 
 
 _DOTTED_PATH = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
@@ -163,6 +178,9 @@ class ControlVariable(_ControlVariableBase):
         print(element.magnetic.k1l)  # Should reflect the updated value based on the control variable
     """
 
+    name: str | None = None
+    """The variable's key under ``variables``."""
+
     identifier: str
     """Unique identifier for the control variable."""
 
@@ -184,7 +202,13 @@ class ControlVariable(_ControlVariableBase):
     """
 
     expression: dict | None = None  # expression graph
-    """Expression defining how to compute the value to set at the target."""
+    """Expression defining how to compute the value to set at the target.
+
+    Either ``{"op": <add|sub|mul|truediv|pow>, "args": [...]}``, or
+    calling a method on the element, e.g.::
+
+        {"call": "magnetic.current_to_k", "args": ["current", "momentum"], "key": "KL"}
+    """
 
     states: Dict | None = None
     """Possible state mapping enums."""
@@ -391,6 +415,16 @@ class ControlVariable(_ControlVariableBase):
         if self.target is None or self.expression is None:
             return
 
+        unset = [
+            s
+            for s in expression_symbols(self.expression)
+            if resolve_path(context, s) is None
+        ]
+        if unset:
+            warn(
+                f"{self.identifier}: {', '.join(unset)} not set; {self.target} unchanged"
+            )
+            return
         value = eval_expr(self.expression, context)
         set_attr_by_path(element, self.target, value)
 
@@ -484,18 +518,23 @@ class ControlsInformation(_ControlsInformationBase):
         raise TypeError(f"variables must be a dict, got {type(v)}")
 
     @staticmethod
-    def build_context(element):
+    def build_context(element, **extra):
         ctx = {k: v.value for k, v in element.controls.variables.items()}
         for param in ["magnetic", "physical", "cavity", "simulation"]:
             if hasattr(element, param):
                 ctx.update({param: getattr(element, param)})
+        ctx.update(extra)
         return ctx
 
-    def apply(self, element):
-        ctx = self.build_context(element)
-
-        for cv in element.controls.variables.values():
-            cv.apply(element, ctx)
+    def apply(self, element, *names, **context):
+        """Set each variable's `target` from its `expression`, or only those of
+        the variables in ``names``. ``context`` adds symbols the element doesn't
+        hold. A variable whose expression uses an unset value is skipped with a
+        warning."""
+        ctx = self.build_context(element, **context)
+        variables = element.controls.variables
+        for name in names or variables:
+            variables[name].apply(element, ctx)
 
 
 class ScreenControlsInformation(ControlsInformation):

@@ -1,4 +1,6 @@
+import re
 from copy import deepcopy
+from functools import cache
 from typing import ClassVar, Dict, Optional, Union
 from warnings import warn
 
@@ -6,6 +8,7 @@ import numpy as np
 from pydantic import computed_field, field_validator, model_validator
 
 from laura.models.constants import speed_of_light, vacuum_permittivity
+from laura.models.laser import LaserElement
 from laura.models.magnetic import (
     CombinedCorrectorMagnet,
     CombinedSolenoidQuadrupoleMagnet,
@@ -29,12 +32,12 @@ from ..converters import (
 )
 from ..utils.functions import (
     _rotation_matrix,
-    chop,
     expand_substitution,
     sanitize_string,
 )
-from .base import BaseElementTranslator
+from .base import BaseElementTranslator, elegant_line
 from .codes.gpt import GptCcs
+from .codes.slipstream import SlipstreamElement
 
 GPT_HARD_EDGE_B1 = 300.0
 
@@ -49,7 +52,11 @@ RF-Track loses every particle at R = 0. WarpX takes OPAL's: its map is a Fourier
 
 def solenoid_sheet_radius(magnetic, length: float, code: str) -> float:
     """``magnetic.coil_radius``, at least ``code``'s :data:`MAP_SOLENOID_RADIUS` of ``length``."""
-    return max(getattr(magnetic, "coil_radius", None) or 0.0, MAP_SOLENOID_RADIUS[code] * length)
+    return max(
+        getattr(magnetic, "coil_radius", None) or 0.0,
+        MAP_SOLENOID_RADIUS[code] * length,
+    )
+
 
 BEND_ANGLE_PER_KICK = 0.01
 """Largest angle [rad] one integration step of a bend may turn through when
@@ -410,19 +417,18 @@ class MagnetTranslator(MultipoleStrengthTranslator):
         str
             String representation of the element for CSRTrack
         """
-        z1 = self.physical.start.z
-        z2 = self.physical.end.z
         s_comment = (
             f"! quad{n} s={self.physical.s:.6f}\n"
             if self.physical.s is not None
             else ""
         )
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             f"{s_comment}quadrupole{{\n"
-            f"position{{rho={z1!s}, psi=0.0, marker=quad{n!s}a}}\n"
-            f"properties{{strength={self.magnetic.KnL(1)!s}, alpha=0, horizontal_offset=0,vertical_offset=0}}\n"
-            f"position{{rho={z2!s}, psi=0.0, marker=quad{n!s}b}}\n"
-            "}\n"
+            + self._csrtrack_position(self.physical.start, theta, f"quad{n}a")
+            + f"properties{{strength={self.magnetic.KnL(1)!s}, alpha=0, horizontal_offset=0,vertical_offset=0}}\n"
+            + self._csrtrack_position(self.physical.end, theta, f"quad{n}b")
+            + "}\n"
         )
 
     def to_gpt(self, Brho: float = 0, charge_sign: int = -1, *args, **kwargs) -> str:
@@ -466,7 +472,11 @@ class MagnetTranslator(MultipoleStrengthTranslator):
         if self.hardware_type.lower() == "octupole":
             aperture = self.aperture
             bore = max(
-                (aperture.radius or 0, aperture.horizontal_size or 0, aperture.vertical_size or 0)
+                (
+                    aperture.radius or 0,
+                    aperture.horizontal_size or 0,
+                    aperture.vertical_size or 0,
+                )
                 if aperture
                 else (0,)
             )
@@ -478,6 +488,45 @@ class MagnetTranslator(MultipoleStrengthTranslator):
             )
         output = f'{self.hardware_type.lower()!s}("{self.ccs.name}", {ccs_label}, {value_text}, {length!s}, {charge_sign * Brho * kn!s});\n'
         return output
+
+    def to_slipstream(self) -> SlipstreamElement:
+        """
+        ``slipstream`` record: ``k1``/``k2`` from this element's own already-
+        computed ``computed_field`` properties -- the same numbers
+        ``to_astra()``/``to_elegant()`` use, just not stringified.
+        ``grad_t_per_m`` is ``magnetic.gradient``, a real field-gradient value
+        -- only meaningfully set for a *profile*-type quadrupole (ASTRA's
+        ``Q_type=...data...``, see ``_write_astra_quadrupole``); a "standard"
+        quad's real gradient needs a reference momentum to derive from
+        ``k1`` (``grad = k1 * Brho``), which isn't known at lattice-
+        construction time -- ``Injector.from_astra`` itself has the identical
+        limitation (warns and skips ``Q_K`` given without ``Q_grad``), not a
+        gap specific to this exporter.
+
+        ``z_m`` uses ``get_field_reference_position(if_none="middle")`` --
+        the *center*, matching ``_write_astra_quadrupole``'s own default and
+        ``Injector.Quadrupole.z_m``'s own documented contract ("the magnet's
+        own center, not its start") -- not exercised by CLARA's real
+        injector (no quadrupoles there) but kept consistent with
+        ``SolenoidTranslator``/``RFCavityTranslator.to_slipstream()``'s
+        identical fix rather than left as the wrong default untested.
+
+        Returns
+        -------
+        SlipstreamElement
+        """
+        field_ref_pos = self.get_field_reference_position(if_none="middle")
+        return SlipstreamElement(
+            name=self.name,
+            hardware_type=self.hardware_type,
+            length=self.physical.length,
+            z_m=float(field_ref_pos[2]) + self.dz,
+            k1=self.k1,
+            k2=self.k2,
+            grad_t_per_m=self.magnetic.gradient
+            if self.magnetic.gradient is not None
+            else 0.0,
+        )
 
 
 class DipoleTranslator(MultipoleStrengthTranslator):
@@ -800,6 +849,29 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         angle = self.magnetic.KnL(0)
         return self.magnetic.length * np.tan(0.5 * angle) / angle
 
+    def to_slipstream(self) -> SlipstreamElement:
+        """
+        ``slipstream`` record: ``angle``/``e1``/``e2`` from this element's own
+        already-computed ``computed_field`` properties. LAURA has no
+        equivalent of elegant's ``CSRCSBEND``-vs-plain-``CSBEND`` distinction
+        (both are ASTRA-side/optics-only quantities) -- the CSR flag is left
+        for the slipstream-side adapter to decide (see
+        ``plans/LAURA_INTERFACE_PLAN.md``'s "Open items", ``slipstream`` repo).
+
+        Returns
+        -------
+        SlipstreamElement
+        """
+        return SlipstreamElement(
+            name=self.name,
+            hardware_type=self.hardware_type,
+            length=self.physical.length,
+            z_m=self.physical.start.z,
+            angle=self.angle,
+            e1=self.e1,
+            e2=self.e2,
+        )
+
     def to_csrtrack(self, n: int = 0, **kwargs) -> str:
         """
         Writes the dipole element string for CSRTrack.
@@ -814,20 +886,20 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         str
             String representation of the element for CSRTrack
         """
-        z1 = self.physical.start.z
-        z2 = self.physical.end.z
         s_comment = (
             f"! dipole{n} s={self.physical.s:.6f}\n"
             if self.physical.s is not None
             else ""
         )
-        theta = self.physical.rotation.theta
+        theta = self.physical.rotation.theta + self.physical.global_rotation.theta
         return (
             f"{s_comment}dipole{{\n"
-            f"position{{rho={z1!s}, psi={chop(theta + self.e1)!s}, marker=d{n!s}a}}\n"
-            f"properties{{r={self.magnetic.rho!s}}}\n"
-            f"position{{rho={z2!s}, psi={chop(theta + self.e2)!s}, marker=d{n!s}b}}\n"
-            "}\n"
+            + self._csrtrack_position(self.physical.start, theta - self.e1, f"d{n}a")
+            + f"properties{{r={self.magnetic.rho!s}}}\n"
+            + self._csrtrack_position(
+                self.physical.end, theta - self.angle + self.e2, f"d{n}b"
+            )
+            + "}\n"
         )
 
     def to_gpt(self, Brho: float = 0.0, *args, **kwargs) -> str:
@@ -981,7 +1053,9 @@ class DipoleTranslator(MultipoleStrengthTranslator):
         obj = bdsim_conversion.bdsim_conversion_rules[self.hardware_type]
         keywords = self._bdsim_keywords(obj, section_aperture)
         obj, keywords = magnet_frame_workaround(obj, keywords, integrator_set)
-        return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
+        return obj(
+            **self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set)
+        )
 
 
 class DecapoleTranslator(MagnetTranslator):
@@ -1026,6 +1100,24 @@ class DecapoleTranslator(MagnetTranslator):
         if at is not None:
             string += f", at = {at}"
         return string + ";\n"
+
+
+@cache
+def ocelot_field_map_solenoid() -> type | None:
+    """
+    A ``Solenoid`` that :meth:`SectionLatticeTranslator.to_ocelot` has tracked by
+    ``RungeKuttaOcelotTM`` through its ``mag_field``, as an Ocelot lattice picks a map
+    per element class; None before Ocelot 26, which has neither (SIMBA <= 0.7.2 pins
+    ocelot-desy 25.06).
+    """
+    from ocelot.cpbd.elements import Solenoid
+    from ocelot.cpbd.transformations import runge_kutta
+
+    if not hasattr(runge_kutta, "RungeKuttaOcelotTM"):
+        return None
+
+    # named so a saved lattice file writes it as the hard-edge Solenoid it holds
+    return type("Solenoid", (Solenoid,), {"__doc__": "A Solenoid tracked through its mag_field."})
 
 
 class SolenoidTranslator(BaseElementTranslator):
@@ -1087,10 +1179,73 @@ class SolenoidTranslator(BaseElementTranslator):
         self._check_rigidity("MAD-X")
         return super().to_madx(at=at)
 
-    def to_xsuite(self, beam_length: int, Brho: float = 0.0) -> tuple:
+    def to_xsuite(self, beam_length: int, Brho: float = 0.0, field_maps: bool = False) -> tuple | list:
+        """A hard-edge ``UniformSolenoid``, or with ``field_maps`` its field map (:meth:`_xsuite_field_map`)."""
         self.Brho = Brho or self.Brho
         self._check_rigidity("Xsuite")
-        return super().to_xsuite(beam_length)
+        pieces = self._xsuite_field_map() if field_maps else None
+        return pieces or super().to_xsuite(beam_length)
+
+    def _on_axis_map(self, code: str) -> tuple | None:
+        """
+        ``(z, bz)``: the on-axis field map (``simulation.field_definition``,
+        ``1DMagnetoStatic``) placed from the field reference position, z from the
+        element's entrance, and scaled to ``field_amplitude`` [T] at its peak. What
+        runs past the element is warned of, as ``code`` cuts it off. None without one.
+        """
+        self.start_write()
+        field = self.simulation.field_definition
+        field_type = getattr(field, "field_type", None)
+        field_type = field_type.decode() if isinstance(field_type, bytes) else field_type
+        if field_type != "1DMagnetoStatic":
+            return None
+        length = self.physical.length
+        offset = self.get_field_reference_position()[2] - np.asarray(self.physical.start.array)[2]
+        z = np.asarray(field.z_values, dtype=float) + offset
+        bz = np.asarray(field.Bz.value.val, dtype=float)
+        bz = bz / np.abs(bz).max() * float(self.resolve(self.magnetic.field_amplitude))
+        outside = (z < -1e-9) | (z > length + 1e-9)
+        if np.abs(bz[outside]).max(initial=0.0) > 0.01 * np.abs(bz).max():
+            warn(
+                f"{self.name}: its field map runs past the element, which {code} cuts off; "
+                "lengthen the element to cover the map."
+            )
+        return z, bz
+
+    def _xsuite_field_map(self) -> list | None:
+        """
+        :meth:`_on_axis_map` as one ``xt.SplineBoris`` (xtrack >= 0.106) per map
+        interval, which Xsuite expands off axis, fringes included. None without a map.
+        """
+        import xtrack as xt
+
+        placed = self._on_axis_map("Xsuite") if hasattr(xt, "SplineBoris") else None
+        if placed is None:
+            return None
+        z, bz = placed
+        length = self.physical.length
+        outside = (z < -1e-9) | (z > length + 1e-9)
+        knots = np.unique(np.concatenate(([0.0, length], z[~outside])))
+        values = np.interp(knots, z, bz, left=0.0, right=0.0)
+        slopes = np.gradient(values, knots)
+        zero = xt.Spline4(0.0, 0.0, 0.0, 0.0, 0.0)
+        pieces = []
+        for i, (s0, s1) in enumerate(zip(knots, knots[1:])):
+            h = s1 - s0
+            b0, b1, d0, d1 = values[i], values[i + 1], slopes[i], slopes[i + 1]
+            spline = xt.Spline4(
+                val_start=b0, der_start=d0, val_end=b1, der_end=d1,
+                mean=(b0 + b1) / 2 + (d0 - d1) * h / 12,  # a cubic Hermite's mean
+            )
+            c0 = (6 * (b1 - b0) / h - 4 * d0 - 2 * d1) / h
+            c1 = (-6 * (b1 - b0) / h + 2 * d0 + 4 * d1) / h
+            gradient = xt.Spline4(-d0 / 2, -c0 / 2, -d1 / 2, -c1 / 2, -(b1 - b0) / (2 * h))
+            name = self.name if i == 0 else f"{self.name}_{i}"
+            steps = max(1, int(np.ceil(h / 1e-3)))  # Boris steps of at most a millimetre
+            pieces.append((name, xt.SplineBoris, {
+                "bs": spline, "bx": (zero, gradient), "by": (zero, zero), "length": h, "n_steps": steps,
+            }))
+        return pieces
 
     def to_elegant(self) -> str:
         text = super().to_elegant()
@@ -1105,13 +1260,46 @@ class SolenoidTranslator(BaseElementTranslator):
         length = self.magnetic.length or 1.0
         return self.resolve(self.magnetic.ks) / (length * 2 * self.Brho)
 
-    def to_ocelot(self, Brho: float = 0.0) -> object:
+    def to_ocelot(self, Brho: float = 0.0, field_maps: bool = False) -> object:
+        """A hard-edge ``Solenoid``, or with ``field_maps`` one tracked through its field map
+        (:meth:`_ocelot_field_map`)."""
         self.Brho = Brho or self.Brho
         self._check_rigidity("OCELOT")
         obj = super().to_ocelot()
         if self.Brho:
             obj.k = self._half_ks()
-        return obj
+        return (self._ocelot_field_map(obj) if field_maps else None) or obj
+
+    def _ocelot_field_map(self, hard_edge) -> object | None:
+        """
+        ``hard_edge`` as an :func:`ocelot_field_map_solenoid`, tracked by Runge-Kutta
+        through :meth:`_on_axis_map` expanded off axis to first order, ``B_r = -r Bz' / 2``,
+        fringes included. Its ``k`` stays the hard edge's, for Ocelot's linear optics.
+        None without a map, or before Ocelot 26 (warned).
+        """
+        placed = self._on_axis_map("OCELOT")
+        if placed is None:
+            return None
+        cls = ocelot_field_map_solenoid()
+        if cls is None:
+            warn(f"{self.name}: Ocelot before 26 cannot track a field map; written as a hard edge.")
+            return None
+        from scipy.interpolate import CubicSpline
+
+        z, bz = placed
+        spline = CubicSpline(z, bz * (np.sign(self.Brho) or 1.0))
+        slope = spline.derivative()
+        dx, dy = self.dx, self.dy  # Runge-Kutta sees the offset only in the field
+
+        def mag_field(x, y, s):
+            inside = (s >= z[0]) & (s <= z[-1])
+            radial = -0.5 * np.where(inside, slope(s), 0.0)
+            return radial * (x - dx), radial * (y - dy), np.where(inside, spline(s), 0.0) + 0.0 * x
+
+        length = hard_edge.l
+        # Ocelot gives each physics-process slice as many; scale per slice if slow
+        steps = max(200, int(np.ceil(length / 2.5e-4)))
+        return cls(l=length, k=hard_edge.k, eid=hard_edge.id, mag_field=mag_field, npoints=steps)
 
     def to_cheetah(self, Brho: float = 0.0) -> object:
         from torch import float64, tensor
@@ -1180,7 +1368,9 @@ class SolenoidTranslator(BaseElementTranslator):
             String representation of the element for ASTRA
         """
         field_ref_pos = self.get_field_reference_position()
-        field_file_name = self.generate_field_file_name(self._field_map("astra"), code="astra")
+        field_file_name = self.generate_field_file_name(
+            self._field_map("astra"), code="astra"
+        )
         if not isinstance(field_file_name, str):
             raise NotImplementedError(
                 f"ASTRA solenoids require fieldmaps; see element {self.name}"
@@ -1198,7 +1388,9 @@ class SolenoidTranslator(BaseElementTranslator):
                 },
                 # smoothing a generated (exact) map would only widen its edge
                 "S_smooth": {
-                    "value": 0 if self.simulation.field_definition is None else self.simulation.smooth,
+                    "value": 0
+                    if self.simulation.field_definition is None
+                    else self.simulation.smooth,
                     "default": 10,
                 },
                 "S_xoff": {"value": field_ref_pos[0] + self.dx, "default": 0},
@@ -1209,6 +1401,42 @@ class SolenoidTranslator(BaseElementTranslator):
                 **({"S_higher_order": {"value": False}} if hard_edge else {}),
             },
             n,
+        )
+
+    def to_slipstream(self) -> SlipstreamElement:
+        """
+        ``slipstream`` record: ``field_map_hdf5_path`` is the *raw* resolved
+        HDF5 source path (``start_write()`` -> ``update_field_definition()``
+        turns the raw ``$master_lattice$...`` string into a real ``FieldMap``
+        with an absolute ``.filename``, same resolution ``to_astra()`` uses
+        internally) -- slipstream reads this file directly with its own
+        ``laura`` dependency, no ASTRA-format regeneration involved.
+        ``b_max_t`` is ``magnetic.field_amplitude``, the exact quantity
+        ``_write_astra_solenoid`` writes as ASTRA's ``MaxB``. ``z_m`` is
+        ``get_field_reference_position()[2] + self.dz`` -- the *exact* same
+        computation ``_write_astra_solenoid`` uses for ASTRA's own
+        ``S_pos`` (not simply ``physical.start.z``, which can differ by a
+        few mm for an element whose own ``field_reference_position`` isn't
+        ``"start"`` -- found directly via ``Injector.from_laura``'s real
+        CLARA cross-check, see ``plans/LAURA_INTERFACE_PLAN.md``).
+
+        Returns
+        -------
+        SlipstreamElement
+        """
+        self.start_write()
+        field_definition = self.simulation.field_definition
+        field_map_hdf5_path = getattr(field_definition, "filename", None)
+        field_ref_pos = self.get_field_reference_position()
+        return SlipstreamElement(
+            name=self.name,
+            hardware_type=self.hardware_type,
+            length=self.physical.length,
+            z_m=float(field_ref_pos[2]) + self.dz,
+            field_map_hdf5_path=field_map_hdf5_path,
+            b_max_t=self.magnetic.field_amplitude,
+            dx=self.dx,
+            dy=self.dy,
         )
 
     def to_gpt(self, Brho: float = 0.0, *args, **kwargs) -> str:
@@ -1266,9 +1494,13 @@ class SolenoidTranslator(BaseElementTranslator):
         """
         length = self.magnetic.length
         if not length:
-            raise NotImplementedError(f"GPT has no thin solenoid; see element {self.name}")
+            raise NotImplementedError(
+                f"GPT has no thin solenoid; see element {self.name}"
+            )
         radius = solenoid_sheet_radius(self.magnetic, length, "gpt")
-        stands_for = "its coil" if getattr(self.magnetic, "coil_radius", None) else "a hard edge"
+        stands_for = (
+            "its coil" if getattr(self.magnetic, "coil_radius", None) else "a hard edge"
+        )
         warn(
             f"GPT: {self.name!r} has no field map: writing a bzsolenoid, the analytic field "
             f"of a current sheet of radius {radius:.3g} m, for {stands_for}."
@@ -1287,13 +1519,14 @@ class SolenoidTranslator(BaseElementTranslator):
         """
         Whether :attr:`~opal_version` refers to OPAL-X rather than classic OPAL.
 
-        Classic OPAL releases are dated (``202210``); anything that does not
-        parse as such a date is treated as OPAL-X.
+        Classic OPAL releases are dated (``202210``, ``2024.1.0``, ``OPAL-2024.1.0``);
+        anything not starting with such a year is treated as OPAL-X
+        (``1.1.0``, ``OPALX-1.1.0``).
         """
         version = str(self.opal_version or "").strip().lower()
         if version.startswith("x") or "opalx" in version or "opal-x" in version:
             return True
-        return not version.isdigit()
+        return re.match(r"(opal-?)?20\d\d", version) is None
 
     def _sheet_radius(self, code: str) -> float | None:
         """None with a field map; else ``coil_radius``, at least ``code``'s
@@ -1302,7 +1535,9 @@ class SolenoidTranslator(BaseElementTranslator):
             return None
         length = self.magnetic.length
         if not length:
-            raise NotImplementedError(f"A thin solenoid has no field map; see element {self.name}")
+            raise NotImplementedError(
+                f"A thin solenoid has no field map; see element {self.name}"
+            )
         return solenoid_sheet_radius(self.magnetic, length, code)
 
     def _map_amplitude(self, code: str):
@@ -1324,16 +1559,18 @@ class SolenoidTranslator(BaseElementTranslator):
         if radius is None:
             return self.simulation.field_definition
         length = self.magnetic.length
-        stands_for = "its coil" if getattr(self.magnetic, "coil_radius", None) else "a hard edge"
+        stands_for = (
+            "its coil" if getattr(self.magnetic, "coil_radius", None) else "a hard edge"
+        )
         warn(
             f"{code.upper()} needs a field map and {self.name!r} has none: writing the analytic "
             f"field of a current sheet of radius {radius:.3g} m, for {stands_for}."
         )
         half = length / 2 + 50 * radius
         z = np.linspace(-half, half, int(np.ceil(8 * half / radius)) + 1)
-        bz = (z + length / 2) / np.hypot(z + length / 2, radius) - (z - length / 2) / np.hypot(
-            z - length / 2, radius
-        )
+        bz = (z + length / 2) / np.hypot(z + length / 2, radius) - (
+            z - length / 2
+        ) / np.hypot(z - length / 2, radius)
         offset = self.physical.middle.z - self.get_field_reference_position()[2]
         field = FieldMap()
         field.length = len(z)
@@ -1446,7 +1683,9 @@ class SolenoidTranslator(BaseElementTranslator):
                 wholestring += f", {key} = {value}"
         field = self._field_map("opal")
         if isinstance(field, FieldMap):
-            wholestring += f', fmapfn = "{self.generate_field_file_name(field, code="opal")}"'
+            wholestring += (
+                f', fmapfn = "{self.generate_field_file_name(field, code="opal")}"'
+            )
             sval += float(
                 np.linalg.norm(
                     self.get_field_reference_position()
@@ -1492,12 +1731,8 @@ class SolenoidTranslator(BaseElementTranslator):
         self.Brho = Brho or self.Brho
         obj = bdsim_conversion.bdsim_conversion_rules[self.hardware_type]
         keywords = self._bdsim_keywords(obj, section_aperture)
-        if "ks" in keywords:
-            self._check_rigidity("BDSIM")
-            if self.Brho:
-                keywords["ks"] = self.magnetic.field_amplitude / self.Brho
-            else:
-                keywords.pop("ks")
+        self._check_rigidity("BDSIM")
+        keywords["ks"] = self.magnetic.field_amplitude / self.Brho if self.Brho else 0.0
         return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
 
 
@@ -1512,6 +1747,9 @@ class WigglerTranslator(BaseElementTranslator):
 
     simulation: MagnetSimulationElement
     """Wiggler simulation element."""
+
+    laser: LaserElement | None = None
+    """Laser co-propagating through the wiggler (a laser heater or modulator)."""
 
     @computed_field
     @property
@@ -1535,15 +1773,32 @@ class WigglerTranslator(BaseElementTranslator):
             return None
         return self.magnetic.peak_magnetic_field
 
+    def _peak_field_from_strength(self) -> None:
+        """For codes that take the peak field, not K: ``B = K / (93.37 * period)``
+        when only ``strength`` is given."""
+        if not self.magnetic.peak_magnetic_field and self.magnetic.period:
+            self.magnetic.peak_magnetic_field = self.magnetic.resolved("strength") / (
+                93.3728962 * self.magnetic.period
+            )
+
+    def to_bmad(self) -> str:
+        """Bmad ``wiggler``, whose ``b_max`` is the peak field: with only K given it
+        was written as 0, a wiggler with no field or focusing. A helical one is
+        Bmad's ``helical_model``, whose ``b_max`` is each transverse component's peak.
+        """
+        self.start_write()
+        self._peak_field_from_strength()
+        parameters = self._bmad_parameters()
+        if self.magnetic.helical:
+            parameters["field_calc"] = "helical_model"
+        return self._format_bmad(parameters=parameters)
+
     def to_elegant(self) -> str:
         """Elegant string. Helical wigglers go to ``CWIGGLER`` -- elegant's
         plain ``WIGGLER`` is a vertical field only.
         """
         self.start_write()
-        if not self.magnetic.peak_magnetic_field and self.magnetic.period:
-            self.magnetic.peak_magnetic_field = self.magnetic.resolved("strength") / (
-                93.3728962 * self.magnetic.period
-            )
+        self._peak_field_from_strength()
         if self.magnetic.helical:
             self.hardware_type = "cwiggler"
             # conversion_rules were frozen from the original type at init
@@ -1551,6 +1806,34 @@ class WigglerTranslator(BaseElementTranslator):
                 keyword_conversion_rules_elegant["cwiggler"]
                 | keyword_conversion_rules_elegant["general"]
             )
+        elif self.laser is not None and self.laser.peak_power:
+            # without a time profile the laser is CW at its Gaussian peak power
+            m = self.magnetic
+            periods = int(m.num_periods or round(float(m.length) / float(m.period)))
+            power = self.laser.peak_power
+            profiled = isinstance(self.laser.field_definition, FieldMap)
+            if profiled:
+                # elegant scales the field by the raw profile, so its power is per unit Ex**2
+                power /= self.laser.time_profile_squared()[1].max()
+            terms = [
+                f"l = {m.length}",
+                f"bu = {m.peak_magnetic_field}",
+                f"periods = {periods}",
+                f"n_steps = {20 * periods}",
+                "accuracy = 1e-4",
+                f"laser_wavelength = {self.laser.wavelength}",
+                f"laser_peak_power = {power}",
+                f"laser_w0 = {self.laser.waist}",
+            ]
+            if profiled:
+                profile = self.generate_field_file_name(
+                    self.laser.field_definition, code="elegant"
+                )
+                terms += [
+                    f'time_profile = "{profile}=t+Ex"',
+                    f"time_offset = {-self.laser.initial_position / speed_of_light}",
+                ]
+            return elegant_line(f"{self.name}: lsrmdltr", terms)
         return super().to_elegant()
 
     def to_genesis(self, index: int) -> str:
@@ -1594,7 +1877,9 @@ class WigglerTranslator(BaseElementTranslator):
         strength = m.resolved("strength") if m.strength is not None else 0.0
         if m.period:
             obj.lperiod = float(m.period)
-            obj.nperiods = int(m.num_periods or round(float(m.length) / float(m.period)))
+            obj.nperiods = int(
+                m.num_periods or round(float(m.length) / float(m.period))
+            )
         obj.Kx = float(strength)
         obj.Ky = float(strength) if m.helical else 0.0
         return obj
@@ -1684,6 +1969,13 @@ class CorrectorTranslator(BaseElementTranslator):
     def vangle(self) -> Union[float, str]:
         """Vertical kick angle [rad] (`magnetic.vertical_kick`)."""
         return self.magnetic.vertical_kick
+
+    def to_slipstream(self) -> SlipstreamElement:
+        """``slipstream`` record with the kick angles, which used to be dropped (a drift)."""
+        record = super().to_slipstream()
+        record.kick_x = float(self.resolve(self.hangle) or 0.0)
+        record.kick_y = float(self.resolve(self.vangle) or 0.0)
+        return record
 
     def to_opal(self, sval: float, designenergy: float | None = None) -> str:
         if self.physical.length:

@@ -19,6 +19,7 @@ __all__ = [
     "BMAD_SR_WAKE_SAMPLES",
     "bmad_sr_wake_function",
     "sample_bmad_sr_wake",
+    "sample_bmad_z_long_wake",
 ]
 
 BMAD_SR_WAKE_SAMPLES = 4001
@@ -200,3 +201,42 @@ def sample_bmad_sr_wake(
             wake = scale * bmad_sr_wake_function(rows, separation, z_scale=z_scale)
             sampled[key] = wake[::-1]
     return sampled
+
+
+def sample_bmad_z_long_wake(
+    base: Dict[str, Any],
+    z_long: Dict[str, Any],
+    table: Sequence[Sequence[float]],
+    *,
+    length: float = 0.0,
+    name: str = "",
+) -> Dict[str, np.ndarray] | None:
+    """Scale one element's tabulated ``z_long`` wake the way Bmad tracks it.
+
+    ``z_long`` and ``table`` are ``ele_wake(..., who="sr_z_long")`` and
+    ``"sr_z_long_table"``. Tao pads the table to ``[-z0, z0]`` and has already
+    turned a time-based one into ``z = -c t``; only ``z <= 0`` is behind the
+    source. Returns the layout of :func:`sample_bmad_sr_wake`.
+    """
+    if str(z_long.get("position_dependence", "none")).lower() != "none":
+        warn(
+            f"Bmad element {name!r} has a position-dependent z_long wake "
+            f"({z_long['position_dependence']}); LAURA has no equivalent, so it "
+            "is dropped."
+        )
+        return None
+    if z_long.get("smoothing_sigma"):
+        warn(
+            f"Bmad element {name!r} smooths its z_long wake; LAURA does not, so "
+            "the smoothing is ignored."
+        )
+    scale = float(base.get("sr%amp_scale") or 0.0)
+    if base.get("sr%scale_with_length", True):
+        scale *= float(length)
+    rows = np.asarray(table, dtype=float).reshape(-1, 2)
+    rows = rows[rows[:, 0] <= 1e-9 * abs(float(z_long.get("dz") or 1.0))]
+    if scale == 0.0 or len(rows) < 2:
+        return None
+    z = rows[:, 0] / float(base.get("sr%z_scale") or 1.0)
+    z[-1] = 0.0
+    return {"z": z, "Wz": scale * rows[:, 1]}

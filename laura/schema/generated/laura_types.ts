@@ -1,3 +1,4 @@
+export type ControlVariableName = string;
 export type TwissMatchName = string;
 export type MatrixTransformName = string;
 export type ElectrostaticSeparatorName = string;
@@ -403,11 +404,13 @@ export interface PhysicalElement {
  * A single process-variable entry mapping a logical name to a control-system PV identifier.
  */
 export interface ControlVariable {
+    /** Logical name: the variable's key under ``variables``, so not written inside the variable itself. */
+    name: string,
     /** Protocol-specific PV name (e.g., EPICS PV address). */
     identifier?: string,
     /** Data type, held as a Python type and serialised by name (e.g., ``float``, ``int``, ``str``). */
     dtype?: string,
-    /** Control-system protocol (e.g., ``EPICS``, ``Tango``). */
+    /** How the variable is reached (e.g., ``CA``, ``PVA``); NARAD's ``access_protocol`` spells these out (``EPICS Channel Access``). */
     protocol?: string,
     /** Physical units string (e.g., ``A``, ``T/m``). */
     units?: string,
@@ -416,9 +419,9 @@ export interface ControlVariable {
     /** Whether the variable is read-only. */
     read_only?: boolean,
     /** Last-read value. Scalar for most control types; a list for ``waveform``. */
-    value?: string,
-    /** Kind of quantity this variable carries. Accepted in YAML as ``type``. */
-    control_type?: string,
+    value?: Any,
+    /** Kind of quantity this variable carries. Written in YAML as ``type``. */
+    type?: string,
     /** Dotted attribute path on the owning element that ``expression`` writes to (e.g., ``magnetic.k1l``). Not a set-point value. */
     target?: string,
     /** Expression graph computing the value written to ``target``, as nested mappings of the form ``{op: mul, args: [<symbol>, <symbol>]}``, where a symbol is a variable name or a dotted attribute path. Operators are ``add``, ``sub``, ``mul``, ``truediv`` and ``pow``. */
@@ -426,13 +429,19 @@ export interface ControlVariable {
     /** Numeric type of the value, or of one element of the array for ``control_type: waveform``. Distinct from ``dtype``, which names the Python container. */
     element_dtype?: string,
     /** Maximum array dimensions of a waveform, in numpy order (``[rows, columns]`` for an image).  Each entry is a positive integer, a dotted attribute path on the owning element, or a ``*``-separated product of those. */
-    shape?: string[],
+    shape?: Any[],
     /** Mapping of state name to underlying control-system value, for ``control_type: state``. */
     states?: string,
     /** Name of the readback variable this set-point drives. */
     readback?: string,
     /** Name of the set-point variable this readback follows. */
     setpoint?: string,
+    /** What the variable is to its element (e.g., ``Setpoint``, ``Readback``, ``MaximumLimit``), in NARAD's ``SignalRoleEnum`` terms. */
+    role?: string,
+    /** The quantity the variable carries, independent of its PV name (e.g., ``MagnetCurrentSetpoint``), in NARAD's ``CanonicalSignalTypeEnum`` terms. */
+    canonical_type?: string,
+    /** The physical kind of quantity (e.g., ``ElectricCurrent``), in NARAD's ``QuantityKindEnum`` terms. */
+    quantity_kind?: string,
     /** Signal generating this variable's value over time, as ``{function: <import path>, **kwargs}`` -- see ``laura.utils.signals``. Stored with ``function`` as a fully qualified import path so it resolves without LAURA. */
     update?: string,
     /** Response model describing how this variable's readback follows its set-point, as ``{model: <import path>, **kwargs}`` -- see ``laura.utils.dynamics``. Only meaningful alongside ``readback`` or ``setpoint``. */
@@ -445,7 +454,7 @@ export interface ControlVariable {
  */
 export interface ControlsInformation {
     /** Named control variables keyed by logical name. */
-    variables?: ControlVariable[],
+    variables?: {[index: ControlVariableName]: ControlVariable },
 }
 
 
@@ -792,11 +801,11 @@ export interface MachineModel {
     /** Machine-wide design particle species, overridable per layout. Free text rather than an enum because the accepted set includes arbitrary ions (e.g. ``#12C+3``) alongside the fundamental particles. */
     particle?: string,
     /** All elements in the machine, keyed by name. */
-    elements?: AcceleratorElementName[],
+    elements?: {[index: AcceleratorElementName]: AcceleratorElement },
     /** All named beamline sections. */
-    sections?: SectionLatticeName[],
+    sections?: {[index: SectionLatticeName]: SectionLattice },
     /** All named beamline layouts. */
-    layouts?: MachineLayoutName[],
+    layouts?: {[index: MachineLayoutName]: MachineLayout },
     /** Cross-sectional beam pipe aperture shape. */
     beampipe_aperture_type?: string,
     /** Size of beam pipe [m]. A single value for a circular aperture, or two values (horizontal, vertical) for a rectangular or elliptical one. */
@@ -1078,6 +1087,20 @@ export interface PlasmaSimulationElement extends SimulationElement {
     laser_envelope_n_radial?: number,
     /** Whether the envelope solver carries an explicit phase term, which allows a coarser longitudinal grid at the cost of a more expensive step. */
     laser_envelope_use_phase?: boolean,
+    /** Whether the plasma ions move in the wake rather than forming a fixed background. Matters for dense or long-duration drivers, where the ions collapse onto the axis. Applies to Wake-T's quasi-static models. */
+    ion_motion?: boolean,
+    /** Mass of the plasma ions [kg], with ion_motion. Defaults to the proton mass (a hydrogen plasma). */
+    ion_mass?: number,
+    /** Electrons freed from each plasma ion, i.e. its ionization level, so that the ion density is density / free_electrons_per_ion. */
+    free_electrons_per_ion?: number,
+    /** Whether the wakefields acting on each bunch are computed on a finer grid that follows the bunch, rather than on the plasma grid. Resolves narrow witness bunches without refining the whole box. Applies to Wake-T's quasi-static models. */
+    use_adaptive_grids?: boolean,
+    /** Number of radial points in each adaptive grid, with use_adaptive_grids. */
+    adaptive_grid_n_radial?: number,
+    /** Radial extent of each adaptive grid [m], with use_adaptive_grids; if unset, it follows the bunch, covering its outermost particle. */
+    adaptive_grid_r_max?: number,
+    /** Upper limit on the radial extent of an adaptive grid that follows its bunch [m]; particles beyond it see the plasma-grid fields. */
+    adaptive_grid_r_lim?: number,
 }
 
 
@@ -1300,9 +1323,9 @@ export interface MagneticElement {
     /** Power-supply settle time after a change [s]. */
     settle_time?: number,
     /** Fringe-field entrance edge angle [rad]. */
-    entrance_edge_angle?: string,
+    entrance_edge_angle?: Any,
     /** Fringe-field exit edge angle [rad]. */
-    exit_edge_angle?: string,
+    exit_edge_angle?: Any,
     /** Full gap between pole faces [m]. */
     gap?: number,
     /** Magnet bore radius [m]. */
@@ -2061,6 +2084,8 @@ export interface LaserElement {
     pulse_energy?: number,
     /** Pulse duration at FWHM [s]. */
     pulse_duration_fwhm?: number,
+    /** Path to a field-map file giving the laser's time profile: a LaserTimeProfile field map with columns t [s], relative to the bunch centroid (positive towards the tail), and Ex, the field envelope in any units. When set it replaces the Gaussian pulse_duration_fwhm, and pulse_energy is the integral of the power over the profile. */
+    field_definition?: string,
     /** Focal (waist) position at the start, in the same frame as initial_position [m]. */
     focal_position?: number,
     /** Carrier-envelope phase [rad]. */
@@ -2081,6 +2106,8 @@ export interface LaserElement {
     polarization_angle?: number,
     /** The amount of temporal chirp, at focus (in the lab frame). */
     temporal_chirp_2nd_order?: number,
+    /** Angle between the particle beam's direction and the laser's axis, for a laser colliding with the beam at its focus [rad]: 0 is head-on (counter-propagating). */
+    collision_angle?: number,
 }
 
 
@@ -2368,7 +2395,7 @@ export interface WigglerMagnet {
  * Wiggler / undulator insertion device.
  */
 export interface Wiggler extends Magnet {
-    /** Drive laser, for laser-undulator (inverse-Compton) configurations. */
+    /** Laser co-propagating through the wiggler: a laser heater or modulator,  or the drive laser of an inverse-Compton source. */
     laser?: LaserElement,
 }
 
@@ -2392,6 +2419,13 @@ export interface NonLinearLensMagnet {
  * Non-linear integrable-optics lens.
  */
 export interface NonLinearLens extends Magnet {
+}
+
+
+/**
+ * Any value; the slot's ``any_of`` says which.
+ */
+export interface Any {
 }
 
 

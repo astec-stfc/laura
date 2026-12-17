@@ -142,6 +142,16 @@ RFCavity:
   phase: float
   tOffset: float
   tilt: float
+RFX:
+  frequency: float
+  gradient: float
+  l: float
+  material: str
+  offsetX: float
+  offsetY: float
+  phase: float
+  tOffset: float
+  tilt: float
 Rmat:
   l: float
   offsetX: float

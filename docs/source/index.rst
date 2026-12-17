@@ -70,20 +70,33 @@ works out of the box. Support for individual target codes is pulled in through e
 
 .. note::
 
-   `RF-Track <https://gitlab.cern.ch/rf-track>`_ is not distributed on PyPI, so it has no extra --
-   install its wheel manually into the same environment to use :ref:`rftrack-translator`.
+   `RF-Track <https://gitlab.cern.ch/rf-track>`_ is under a CERN proprietary licence, so it has no
+   extra -- install it yourself with ``pip install rf_track`` to use :ref:`rftrack-translator`.
 
 Documentation
 -------------
 
+The documentation is in two parts. **The LAURA model** covers how a machine is described:
+the schema, elements, sections, layouts and models, and reading and writing lattices.
+**Translating to simulation codes** covers turning that description into input for a
+tracking code, and running it.
+
 .. toctree::
    :maxdepth: 2
+   :caption: The LAURA model
 
+   GettingStarted
    Schema
    Architecture/index
-   Translator
    Interfaces
    Examples
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Translating to simulation codes
+
+   Translator
+   Translator/Fields
 
 
 Participation

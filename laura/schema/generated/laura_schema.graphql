@@ -213,6 +213,8 @@ type ACDipoleSimulationElement
     waveform: SampledWaveform
   }
 
+scalar Any
+
 type Aperture
   {
     name: String!
@@ -564,21 +566,25 @@ type ControlsInformation
 
 type ControlVariable
   {
+    name: String!
     identifier: String
     dtype: String
     protocol: String
     units: String
     description: String
     readOnly: Boolean
-    value: String
-    controlType: ControlTypeEnum
+    value: Any
+    type: ControlTypeEnum
     target: String
     expression: String
     elementDtype: NumericDtypeEnum
-    shape: [String]
+    shape: [Any]
     states: String
     readback: String
     setpoint: String
+    role: String
+    canonicalType: String
+    quantityKind: String
     update: String
     dynamics: String
   }
@@ -1002,6 +1008,7 @@ type LaserElement
     wavelength: Float
     pulseEnergy: Float
     pulseDurationFwhm: Float
+    fieldDefinition: String
     focalPosition: Float
     cepPhase: Float
     polarization: LaserPolarizationEnum
@@ -1012,6 +1019,7 @@ type LaserElement
     propagationDirection: Int
     polarizationAngle: Float
     temporalChirp2ndOrder: Float
+    collisionAngle: Float
   }
 
 type LaserEnergyMeter
@@ -1260,8 +1268,8 @@ type MagneticElement
     fieldIntegralCoefficients: FieldIntegral
     linearSaturationCoefficients: LinearSaturationFit
     settleTime: Float
-    entranceEdgeAngle: String
-    exitEdgeAngle: String
+    entranceEdgeAngle: Any
+    exitEdgeAngle: Any
     gap: Float
     bore: Float
     plane: BendingPlaneEnum
@@ -1671,6 +1679,13 @@ type PlasmaSimulationElement
     laserEnvelopeNLongitudinal: Int
     laserEnvelopeNRadial: Int
     laserEnvelopeUsePhase: Boolean
+    ionMotion: Boolean
+    ionMass: Float
+    freeElectronsPerIon: Int
+    useAdaptiveGrids: Boolean
+    adaptiveGridNRadial: Int
+    adaptiveGridRMax: Float
+    adaptiveGridRLim: Float
   }
 
 type Position

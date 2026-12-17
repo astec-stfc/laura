@@ -4,6 +4,7 @@ from warnings import warn
 import numpy as np
 from pydantic import computed_field, model_validator
 
+from laura.models.constants import speed_of_light
 from laura.models.rf import RFCavityElement
 from laura.models.simulation import RFCavitySimulationElement
 from laura.translator.utils.fields import FieldMap
@@ -22,6 +23,7 @@ from ..utils.functions import (
     transit_time_integral,
 )
 from .base import BaseElementTranslator, ocelot_attributes
+from .codes.slipstream import SlipstreamElement
 
 
 class RFCavityTranslator(BaseElementTranslator):
@@ -178,8 +180,7 @@ class RFCavityTranslator(BaseElementTranslator):
                 "rf_frequency = 0."
             )
         phase = self.cavity.phase
-        # Bmad's crab kick is sin(2*pi*phi0 - wt): phase 0 (full kick) is phi0 = 1/4
-        sign, offset = (1, 90) if etype == "crab_cavity" else (-1, 0)
+        sign, offset = (1, 90) if etype in ("crab_cavity", "rfcavity") else (-1, 0)
         parameters["phi0"] = (
             f"({sign} * ({phase}) + {offset}) / 360"
             if not self._resolve_functional and self.is_functional(phase)
@@ -228,6 +229,80 @@ class RFCavityTranslator(BaseElementTranslator):
             self.trwakefile = f'"{wakefield_file_name}"'
             return
 
+    def to_slipstream(self) -> SlipstreamElement:
+        """
+        ``slipstream`` record for this cavity -- carries both a raw-field
+        representation (``field_map_hdf5_path``/``wakefield_hdf5_path``/
+        ``e_max_v_per_m``/``n_cells``/``injector_phase_deg``, for slipstream's
+        space-charge ``Injector``, real Boris-pusher field tables read
+        directly from LAURA's own HDF5 format -- ``start_write()`` resolves
+        both ``simulation.field_definition``/``wakefield_definition`` into
+        real ``FieldMap``s with an absolute ``.filename``, the same
+        resolution ``to_astra()``/``to_elegant()`` use internally, but no
+        ASTRA/elegant-format regeneration is involved here) and a lumped peak
+        voltage (``voltage_v``, for slipstream's linac ``ElementSpec``/
+        ``LinacTracker``, an elegant-``RFCA``-style single kick --
+        ``phase_deg`` is applied separately by the tracker, not baked in
+        here). ``voltage_v`` is :attr:`voltage`, the number :meth:`to_elegant`
+        writes as ``VOLT=`` (the travelling-wave compensation factor times the
+        field amplitude; the amplitude itself for a standing-wave structure).
+
+        Returns
+        -------
+        SlipstreamElement
+        """
+        self.start_write()
+        field_map_hdf5_path = getattr(
+            self.simulation.field_definition, "filename", None
+        )
+        wakefield_hdf5_path = getattr(
+            self.simulation.wakefield_definition, "filename", None
+        )
+        # get_field_reference_position()[2] + self.dz, not physical.start.z --
+        # the exact computation _write_astra_cavity uses for ASTRA's own
+        # C_pos, see SolenoidTranslator.to_slipstream()'s identical fix.
+        field_ref_pos = self.get_field_reference_position()
+        deflector = self.hardware_type in ("RFDeflectingCavity", "CrabCavity")
+        return SlipstreamElement(
+            name=self.name,
+            hardware_type=self.hardware_type,
+            length=self.physical.length,
+            z_m=float(field_ref_pos[2]) + self.dz,
+            field_map_hdf5_path=field_map_hdf5_path,
+            wakefield_hdf5_path=wakefield_hdf5_path,
+            e_max_v_per_m=self.field_amplitude,
+            frequency_hz=self.cavity.frequency,
+            n_cells=self.get_cells() or 0,
+            # elegant's own PHASE convention ("all phases are +90 degrees",
+            # see to_elegant()'s own comment), not LAURA's native
+            # off-crest-is-zero self.phase -- ready for slipstream's
+            # ElementSpec.phase_rad = phase_deg * pi/180 unconverted, the
+            # exact convention parse_elegant_lattice already assumes.
+            phase_deg=-self.phase if deflector else 90.0 - self.phase,
+            # ASTRA's/Injector's own convention instead (self.phase verbatim,
+            # off-crest-is-zero) -- confirmed directly against
+            # Injector.from_astra's own cavity construction (injector.py:595,
+            # Auto_phase=T reads ASTRA's own Phi straight into phase_deg with
+            # no transform at all -- a different convention than elegant's).
+            injector_phase_deg=self.phase,
+            crest_deg=self.cavity.crest,
+            voltage_v=self.field_amplitude if deflector else self.voltage,
+            cell_length=self.cavity.cell_length or 0.0,
+            # Same overrides to_elegant() applies: elegant's own N_KICKS
+            # convention is 3 per physical cell, and a TravellingWave
+            # structure forces elegant's TW1 body-focus model regardless of
+            # the raw (standing-wave-default) "SRS" simulation setting.
+            n_kicks=3 * self.get_cells() if (self.get_cells() or 0) > 1 else 1,
+            change_p0=bool(self.simulation.change_p0),
+            end1_focus=bool(self.simulation.end1_focus),
+            end2_focus=bool(self.simulation.end2_focus),
+            body_focus_model=(
+                "TW1"
+                if self.cavity.structure_type == "TravellingWave"
+                else self.simulation.body_focus_model
+            ),
+        )
+
     def to_elegant(self) -> str:
         """
         Writes the cavity element string for ELEGANT.
@@ -250,7 +325,7 @@ class RFCavityTranslator(BaseElementTranslator):
             sim.t_column = sim.t_column or "t"
             for col in ("Wx", "Wy", "Wz"):
                 if getattr(
-                        getattr(wake, col, None), "value", None
+                    getattr(wake, col, None), "value", None
                 ) is not None and not getattr(sim, f"{col.lower()}_column"):
                     setattr(sim, f"{col.lower()}_column", col)
             self.set_wakefield_column_names(wakefield_file_name)
@@ -346,7 +421,9 @@ class RFCavityTranslator(BaseElementTranslator):
                 if key == "wakefile":
                     value = value
 
-                if key == "body_focus_model" and not self.length:
+                if key == "body_focus_model" and (
+                    not self.length or self.field_amplitude == 0
+                ):
                     continue
                 if (
                     key == "body_focus_model"
@@ -591,7 +668,7 @@ class RFCavityTranslator(BaseElementTranslator):
                         value = value
                 if value is not None:
                     properties.update({key: value})
-        if self.get_cells() > 1 and properties.get("num_kicks") is None:
+        if self.get_cells() > 1 and not properties.get("num_kicks"):
             properties["num_kicks"] = 3 * self.get_cells()
         return self.name, obj, properties
 
@@ -600,9 +677,17 @@ class RFCavityTranslator(BaseElementTranslator):
         section_aperture: Dict | None = None,
         charge_sign: int | float = 1,
         integrator_set: str = "bdsimmatrix",
+        rf_slices_per_wavelength: int = 10,
     ) -> object:
         """
         Generates a BDSIM object based on the element's properties and type.
+
+        BDSIM's ``rfcavity`` field is uniform along the element and phased to
+        its centre, so one cavity many wavelengths long averages its own
+        field away. The cavity is therefore written as equal-phase slices,
+        with the gradient raised by one slice's transit-time factor so that
+        the beam gains the full voltage. BDSIM's design rigidity leaves that
+        factor out, so it overshoots the gain slightly.
 
         Parameters
         ----------
@@ -613,20 +698,25 @@ class RFCavityTranslator(BaseElementTranslator):
                 Beam particle charge sign; unused here.
         integrator_set: str, optional
                 BDSIM ``integratorSet`` option; unused here.
+        rf_slices_per_wavelength: int, optional
+                Slices per RF wavelength, at least 2.5 mm long; slices get a
+                1 mm wall, as BDSIM's cavity needs a length over twice it.
+                BDSIM steps each slice at 2.5% of its length, so tracking
+                through cavities slows in proportion.
 
         Returns
         -------
-        object
-            BDSIM object
+        object | list
+            BDSIM object, or one per slice
         """
         from ..conversion_rules.codes import bdsim_conversion
 
         obj = bdsim_conversion.bdsim_conversion_rules[self.hardware_type]
         keywords = self._bdsim_keywords(obj, section_aperture)
         if "phase" in keywords:
-            keywords["phase"] = self.cavity.phase * np.pi / 180
+            keywords["phase"] = -self.cavity.phase * np.pi / 180
         if "gradient" in keywords:
-            if self.structure_type == "TravellingWave":
+            if self.structure_type == "TravellingWave" and obj.__name__ != "RFX":
                 keywords["gradient"] *= abs(
                     (self.get_cells() + 3.8)
                     * self.cavity.cell_length
@@ -635,7 +725,24 @@ class RFCavityTranslator(BaseElementTranslator):
                 )
             else:
                 keywords["gradient"] /= self.physical.length
-        return obj(**self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set))
+        keywords = self._bdsim_charge_sign(obj, keywords, charge_sign, integrator_set)
+        frequency = float(keywords.get("frequency") or 0.0)
+        length = float(keywords.get("l") or 0.0)
+        if "gradient" not in keywords or frequency <= 0 or length <= 0:
+            return obj(**keywords)
+        wavelength = speed_of_light / frequency
+        n = max(1, round(length / max(wavelength / rf_slices_per_wavelength, 2.5e-3)))
+        # beta = 1; a slow (gun) beam sees a smaller transit-time factor
+        x = np.pi * length / n / wavelength
+        keywords["gradient"] = float(keywords["gradient"]) * x / np.sin(x)
+        keywords["l"] = length / n
+        if n == 1:
+            return obj(**keywords)
+        # a pillbox needs l > 2 * wall (BDSIM's default wall, 2.5 mm, fails 5 mm X-band slices)
+        keywords["beampipeThickness"] = 1e-3
+        return [
+            obj(**{**keywords, "name": f"{keywords['name']}_{i + 1}"}) for i in range(n)
+        ]
 
     def rf_focusing(
         self,
@@ -694,10 +801,16 @@ class RFCavityTranslator(BaseElementTranslator):
             )
         return target, body, exit, p1
 
-    def xsuite_edges(self, cavity: object, p0c: float) -> tuple:
+    def xsuite_edges(self, cavity: object, p0c: float, mass0: float) -> tuple:
         """
         Transverse focusing for an Xsuite cavity, which has none of its own; see
         :meth:`rf_focusing`.
+
+        The reference momentum is raised in two steps, either side of the
+        cavity, so that through it the beam's slip behind the reference,
+        averaged over the kicks, is zero; a ``TimeDelay`` then takes off what
+        is left at the exit. The steps only
+        rescale ``px``, so the transverse map is unchanged.
 
         Parameters
         ----------
@@ -705,11 +818,14 @@ class RFCavityTranslator(BaseElementTranslator):
             The cavity
         p0c: float
             Reference momentum ahead of the cavity [eV]
+        mass0: float
+            Rest energy of the reference particle [eV]
 
         Returns
         -------
         tuple
-            (entrance map, reference energy increase, exit lens, reference momentum after)
+            (entrance map, reference increase ahead, reference increase after,
+            zeta shift, exit lens, reference momentum after)
         """
         import xtrack as xt
 
@@ -717,7 +833,22 @@ class RFCavityTranslator(BaseElementTranslator):
         target, body, exit, p1 = self.rf_focusing(
             cavity.length, cavity.voltage, cos_phi, p0c
         )
-        gain = p1 - p0c
+        # the beam's 1/beta - 1 along the cavity, at a constant energy gain
+        # (m^2 / (p (E + p)), without the cancellation of subtracting them)
+        length = cavity.length
+        s = (np.arange(400) + 0.5) / 400 * length
+        energy = (
+            np.hypot(p0c, mass0)
+            + (np.hypot(p1, mass0) - np.hypot(p0c, mass0)) * s / length
+        )
+        p = np.sqrt(np.maximum(energy**2 - mass0**2, 0.0))
+        slower = mass0**2 / (p * (energy + p))
+        # a reference this much slower than light keeps the slip, weighted by
+        # how many kicks it passes, zero on average: (L - s) weights 1/beta
+        r = np.sum((length - s) * slower) / np.sum(length - s)
+        mean = mass0 / np.sqrt(r * (r + 2)) if r > 0 else p0c
+        # the slip left at the exit, put back so the next element starts on time
+        slip = np.sum(r - slower) / (1 + r) * length / len(s)
 
         def taylor_map(m: np.ndarray) -> object:
             m1 = np.eye(6)
@@ -726,7 +857,9 @@ class RFCavityTranslator(BaseElementTranslator):
 
         return (
             taylor_map(np.linalg.inv(exit @ body) @ target),
-            xt.ReferenceEnergyIncrease(Delta_p0c=gain),
+            xt.ReferenceEnergyIncrease(Delta_p0c=mean - p0c),
+            xt.ReferenceEnergyIncrease(Delta_p0c=p1 - mean),
+            xt.TimeDelay(shift_zeta=slip),  # zeta -= shift_zeta
             taylor_map(exit),
             p1,
         )
@@ -743,8 +876,8 @@ class RFCavityTranslator(BaseElementTranslator):
         ELEGANT, expressed as a fraction of 360 degrees rather than degrees.
 
         A travelling-wave cavity (``cavity.structure_type == "TravellingWave"``)
-        is written as a MAD-X ``TWCAVITY`` rather than the standing-wave
-        ``RFCAVITY``.
+        is written as an ``RFCAVITY`` with its travelling-wave voltage: MAD-X's
+        ``TWCAVITY`` does not accelerate.
 
         Parameters
         ----------

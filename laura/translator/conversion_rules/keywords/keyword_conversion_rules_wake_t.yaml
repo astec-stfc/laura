@@ -11,6 +11,7 @@ plasma:
   envelope_n_longitudinal: laser_envelope_nxi
   envelope_n_radial: laser_envelope_nr
   envelope_use_phase: laser_envelope_use_phase
+  adaptive_grid_n_radial: adaptive_grid_nr
   initial_position: xi_c
   waist: w_0
   pulse_duration_fwhm: tau

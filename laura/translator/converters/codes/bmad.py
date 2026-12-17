@@ -32,6 +32,7 @@ from ...utils.bmad import (
     is_flat_roll,
     preload_bmad_gsl,
     sample_bmad_sr_wake,
+    sample_bmad_z_long_wake,
 )
 from ...utils.fields import FieldMap
 from ...utils.fields.field_parameter import FieldParameter
@@ -146,11 +147,15 @@ _CALL_RE = re.compile(r"(?im)^\s*call\s*,\s*file\s*=\s*([^\s;]+)\s*;?\s*$")
 
 _MULTIPASS_SLAVE_NAME = re.compile(r"^(?P<base>.+)\\(?P<number>\d+)$")
 
-_MULTIPASS_OVERRIDES = {
-    "PHI0_MULTIPASS": ("cavity.phase", lambda value: -360.0 * value)
-}
-"""Bmad attributes a multipass slave holds on its own, and the LAURA override
-they come back as. The inverse of
+def _laura_cavity_phase(phi0: float, etype: str) -> float:
+    """LAURA's phase in degrees from Bmad's ``phi0`` in turns: the inverse of
+    :meth:`~laura.translator.converters.cavity.RFCavityTranslator.to_bmad`."""
+    return 360.0 * phi0 - 90.0 if etype in ("Crab_Cavity", "RFCavity") else -360.0 * phi0
+
+
+_MULTIPASS_OVERRIDES = {"PHI0_MULTIPASS": ("cavity.phase", "PHI0", _laura_cavity_phase)}
+"""Bmad attributes a multipass slave holds on its own, the lord attribute Bmad
+adds them to, and the LAURA override the sum comes back as. The inverse of
 :data:`~laura.translator.converters.layout.bmad_per_pass_attributes`."""
 
 bmad_unsupported = [
@@ -436,21 +441,28 @@ def _wake_tables(tao, element_id: str) -> Dict[str, Any] | None:
 
     def table(who: str) -> List[Any]:
         try:
-            return list(tao.ele_wake(element_id, who=who) or [])
+            rows = tao.ele_wake(element_id, who=who)
         except Exception:
             return []
+        return [] if rows is None else list(rows)
 
     tables = {
         "base": base,
         "sr_long": table("sr_long_table"),
         "sr_trans": table("sr_trans_table"),
+        "z_long": None,
     }
-    if not tables["sr_long"] and not tables["sr_trans"]:
+    try:  # pytao < 1.2.4 has no "sr_z_long"
+        z_long = tao.ele_wake(element_id, who="sr_z_long")
+    except Exception:
+        z_long = None
+    if z_long and z_long.get("n_pt"):
+        tables["z_long"] = (z_long, table("sr_z_long_table"))
+    if not (tables["sr_long"] or tables["sr_trans"] or tables["z_long"]):
         if base.get("has#lr_mode") or base.get("has#sr_z_long"):
             warn(
-                f"Bmad element {element_id!r} carries a long-range or "
-                "tabulated short-range wake. Only short-range pseudo-mode "
-                "wakes are imported, so this one is dropped."
+                f"Bmad element {element_id!r} carries a long-range wake. Only "
+                "short-range wakes are imported, so this one is dropped."
             )
         return None
     return tables
@@ -1230,14 +1242,26 @@ class BmadLatticeImporter(LatticeImporter):
                 "the wake was not imported."
             )
             return {}
-        sampled = sample_bmad_sr_wake(
-            tables["base"],
-            tables["sr_long"],
-            tables["sr_trans"],
-            length=length,
-            name=name,
-            samples=self.wake_samples,
-        )
+        z_long = tables.get("z_long")
+        if z_long and (tables["sr_long"] or tables["sr_trans"]):
+            warn(
+                f"Bmad element {name!r} has both pseudo-mode and z_long wakes; "
+                "LAURA holds one wake per element, so the z_long table is dropped."
+            )
+            z_long = None
+        if z_long:
+            sampled = sample_bmad_z_long_wake(
+                tables["base"], *z_long, length=length, name=name
+            )
+        else:
+            sampled = sample_bmad_sr_wake(
+                tables["base"],
+                tables["sr_long"],
+                tables["sr_trans"],
+                length=length,
+                name=name,
+                samples=self.wake_samples,
+            )
         if not sampled:
             return {}
         sampled = {
@@ -1571,12 +1595,8 @@ class BmadLatticeImporter(LatticeImporter):
         simulation = {"field_amplitude": amplitude}
         if parameters.get("N_RF_STEPS") is not None:
             simulation["n_kicks"] = int(parameters["N_RF_STEPS"])
-        phi0 = parameters.get(e.keyword("phase"), 0.0)
         cavity = {
-            # inverse of RFCavityTranslator.to_bmad
-            "phase": (
-                360.0 * phi0 - 90.0 if e.etype == "Crab_Cavity" else -360.0 * phi0
-            ),
+            "phase": _laura_cavity_phase(parameters.get(e.keyword("phase"), 0.0), e.etype),
             "frequency": frequency,
             "n_cells": n_cells,
             "cell_length": cell_length,
@@ -2085,12 +2105,16 @@ class BmadLatticeImporter(LatticeImporter):
             reference = first.get(hardware)
             if reference is None:
                 continue
-            parameters = params[numbered.index(member)]
-            for attribute, (path, convert) in _MULTIPASS_OVERRIDES.items():
+            index = numbered.index(member)
+            parameters = params[index]
+            for attribute, (path, base, convert) in _MULTIPASS_OVERRIDES.items():
                 value = parameters.get(attribute)
                 if value is None or value == reference.get(attribute):
                     continue
-                overrides.setdefault(hardware, {})[path] = convert(value)
+                overrides.setdefault(hardware, {})[path] = convert(
+                    parameters.get(base, 0.0) + value,
+                    self.types[universe][branch][index],
+                )
         return overrides
 
     def _restore_arc_length(

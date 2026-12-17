@@ -4,7 +4,9 @@ from .wakes import (
     BMAD_SR_WAKE_SAMPLES,
     bmad_sr_wake_function,
     sample_bmad_sr_wake,
+    sample_bmad_z_long_wake,
 )
+from .gsl import preload_bmad_gsl
 from .angles import (
     bmad_floor_angles_from_matrix,
     bmad_floor_angles_to_laura,
@@ -15,6 +17,7 @@ from .geometry import (
     bmad_beginning_datum,
     bmad_leading_drift,
     bmad_patch,
+    bmad_patch_values,
     bmad_survey_frame,
 )
 from .names import (
@@ -28,7 +31,6 @@ from .misalignment import (
     bmad_misalignment,
 )
 from .section import BmadBody
-from .gsl import preload_bmad_gsl
 
 __all__ = [
     "BMAD_MISALIGNMENT",
@@ -42,12 +44,14 @@ __all__ = [
     "bmad_leading_drift",
     "bmad_misalignment",
     "bmad_patch",
+    "bmad_patch_values",
     "bmad_safe_names",
     "bmad_survey_frame",
     "is_flat_roll",
     "BMAD_SR_WAKE_SAMPLES",
     "bmad_sr_wake_function",
     "sample_bmad_sr_wake",
+    "sample_bmad_z_long_wake",
     "BmadBody",
     "preload_bmad_gsl",
 ]

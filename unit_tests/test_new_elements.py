@@ -293,6 +293,31 @@ class TestRFMultipole:
         assert props["knl"] == [0.0, 0.1, 0.0, 0.0, 0.0]
         assert cls(**props) is not None
 
+    def test_xsuite_phases_round_trip_in_radians(self):
+        import warnings
+
+        xt = pytest.importorskip("xtrack")
+        from laura.translator.converters.codes.xsuite import XsuiteLatticeImporter
+
+        rfm = RFMultipole(
+            name="rfm1", machine_area="S",
+            simulation={
+                "frequency": 4e8, "field_amplitude": 1e6, "phase": 30.0,
+                "knl": [0, 0.1], "ksl": [0, 0.2], "pnl": [0, 45.0], "psl": [0, -60.0],
+            },
+        )
+        _, cls, props = translate_elements([rfm])["rfm1"].to_xsuite(beam_length=1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)  # no deprecated lag/pn/ps
+            native = cls(**props)
+        assert native.phase == pytest.approx(np.radians(30.0))
+        assert native.phase_n[1] == pytest.approx(np.radians(45.0))
+        line = xt.Line(elements=[native], element_names=["rfm1"])
+        back = XsuiteLatticeImporter(line=line).create_element_dictionary()["rfm1"].simulation
+        assert back.phase == pytest.approx(30.0)
+        assert list(back.pnl)[1] == pytest.approx(45.0)
+        assert list(back.psl)[1] == pytest.approx(-60.0)
+
 
 class TestMatrixTransformAndCrabCavityDispatch:
     def test_matrix_transform_dispatches_to_dedicated_translator(self):
@@ -438,6 +463,14 @@ class TestMadxCavityAndAperture:
             simulation={"field_amplitude": 20e6}, physical={"length": 1.0},
         )
         assert expected in getattr(translate_elements([cav])["c1"], method)()
+
+    def test_unpowered_cavity_has_no_body_focus_model(self):
+        # elegant's RFCW with SRS at volt = 0 loses every particle
+        cav = RFCavity(
+            name="c1", machine_area="S", cavity={"phase": 0.0},
+            simulation={"field_amplitude": 0.0}, physical={"length": 1.0},
+        )
+        assert "body_focus_model" not in translate_elements([cav])["c1"].to_elegant()
 
     def test_standing_wave_cavity_uses_rfcavity(self):
         cav = RFCavity(

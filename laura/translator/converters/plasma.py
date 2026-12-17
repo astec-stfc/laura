@@ -36,6 +36,15 @@ class PlasmaTranslator(BaseElementTranslator):
     laser: LaserElement | None
     """Laser element."""
 
+    @property
+    def length(self) -> float:
+        """The plasma's physical length [m]; named explicitly because a laser's field map has a ``length`` too."""
+        return self.physical.length
+
+    @length.setter
+    def length(self, value: float) -> None:
+        self.physical.length = value
+
     def to_wake_t(self) -> Any:
         """
         Create a Wake-T plasma element object based on the attributes of this element.
@@ -82,6 +91,7 @@ class PlasmaTranslator(BaseElementTranslator):
             for param in self.simulation.required_attrs.get(
                 self.simulation.wakefield_model, []
             )
+            if getattr(self, param) is not None
         }
         elemdict = modeldict | commondict | {"density": self._wake_t_density()}
         if self.plasma.ionizable:
@@ -853,7 +863,7 @@ class PlasmaLensTranslator(PlasmaTranslator):
                 {
                     self._convert_keyword_wake_t(param): getattr(self, param)
                     for param in self.simulation.required_attrs.get(model, [])
-                    if not param.startswith("laser_")
+                    if not param.startswith("laser_") and getattr(self, param) is not None
                 }
             )
             kwargs.update(wakefield_model=model, density=self._wake_t_density())

@@ -31,6 +31,10 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
 
     directory: str = "."
 
+    beam_outputs: bool = True
+    """Passed to each layout; see
+    :attr:`~laura.translator.converters.section.SectionLatticeTranslator.beam_outputs`."""
+
     @classmethod
     def from_machine(cls, machine: MachineModel) -> "MachineModelTranslator":
         copy = machine.model_copy()
@@ -57,6 +61,7 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
         """
         translator = MachineLayoutTranslator.from_layout(layout)
         translator.directory = self.directory
+        translator.beam_outputs = self.beam_outputs
         if translator.revolution_frequency is None:
             translator.revolution_frequency = self.revolution_frequency
         return translator
@@ -97,9 +102,14 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
             body += f"{line_name}: LINE = " + "{" + ", ".join(latt.keys()) + "};\n\n"
         return body
 
-    def to_pals(self) -> Dict[str, str]:
+    def to_pals(self, *, particle: str | None = None) -> Dict[str, str]:
         """
         Create one PALS document per machine layout.
+
+        Parameters
+        ----------
+        particle: str | None
+            Used only where neither the model nor the layout names a particle.
 
         Returns
         -------
@@ -108,6 +118,6 @@ class MachineModelTranslator(ContainerTranslator, MachineModel):
             that layout's sections as the branches of one lattice.
         """
         return {
-            name: self._layout_translator(layout).to_pals(particle=self.particle)
+            name: self._layout_translator(layout).to_pals(particle=self.particle or particle)
             for name, layout in self.lattices.items()
         }

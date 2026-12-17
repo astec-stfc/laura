@@ -17,6 +17,8 @@ silently:
 
 import math
 import os
+import shutil
+import subprocess
 import warnings
 
 import pytest
@@ -254,6 +256,21 @@ class TestFunctionalParameters:
         assert main.index("TEST_SEC_variables.gmad") < main.index(
             "TEST_SEC_components.gmad"
         ), "variables must be declared before the components that reference them"
+
+    def test_use_precedes_the_samplers(self, tmp_path):
+        """pybdsim 3.9 writes ``use`` after the samplers, which BDSIM rejects."""
+        marker = Marker(name="M1", machine_area="T", physical={"middle": {"z": 0.5}})
+        section = SectionLattice(
+            name="SEC", order=["M1"], elements=ElementList(elements={"M1": marker})
+        )
+        translator = SectionLatticeTranslator.from_section(section)
+        translator.directory = str(tmp_path)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            translator.to_bdsim(save=True)
+        main = (tmp_path / "SEC.gmad").read_text()
+        assert "sample," in main
+        assert "use," not in main or main.index("use,") < main.index("sample,")
 
 
 def _section_with_definitions():
@@ -917,3 +934,54 @@ class TestCrystal:
             warnings.simplefilter("ignore")
             assert "drift" in translator.to_elegant().lower()
             assert "drift" in translator.to_madx().lower()
+
+
+@pytest.mark.skipif(shutil.which("bdsim") is None, reason="BDSIM is not installed")
+def test_a_long_cavity_gives_the_beam_its_full_voltage(tmp_path):
+    """BDSIM phases each rfcavity to its centre with a field uniform along it,
+    so a cavity many wavelengths long, written whole, gave the beam almost
+    nothing (0.5 of 80 MeV on CLARA's L02); written as synchronous slices it
+    gives the full voltage."""
+    pytest.importorskip("ROOT")
+    import pybdsim
+    from pybdsim.Beam import Beam
+
+    from laura.models.element import RFCavity
+
+    gradient, length, phase, p0c, mc2 = 2e7, 0.5, 20.0, 35e6, 0.51099895e6
+    cavity = RFCavity(
+        name="CAV", machine_area="S",
+        physical={"middle": {"z": length / 2}, "length": length},
+        cavity={"structure_type": "StandingWave", "frequency": 3e9, "phase": phase},
+        simulation={"field_amplitude": gradient * length},
+    )
+    after = Marker(name="AFTER", machine_area="S", physical={"middle": {"z": length + 0.01}})
+    lattice = SectionLattice(
+        name="line", order=["CAV", "AFTER"],
+        elements=ElementList(elements={"CAV": cavity, "AFTER": after}),
+    )
+    lattice.resolve_positions(lattice.elements.elements)
+    beam = Beam("e-", math.hypot(p0c, mc2) / 1e9, "reference")
+    translator = SectionLatticeTranslator.from_section(lattice)
+    translator.directory = str(tmp_path)
+    machine = translator.to_bdsim(beam=beam, charge_sign=-1, save=True)
+    assert len([n for n in machine.elements if n.startswith("CAV")]) == 50
+    subprocess.run(
+        ["bdsim", "--file=line.gmad", "--batch", "--outfile=out", "--ngenerate=1"],
+        cwd=tmp_path, check=True, capture_output=True,
+    )
+    hit = pybdsim.Data.SamplerData(pybdsim.Data.Load(str(tmp_path / "out.root")), "AFTER").data
+    gain = math.hypot(hit["p"][0] * 1e9, mc2) - math.hypot(p0c, mc2)
+    assert gain == pytest.approx(gradient * length * math.cos(math.radians(phase)), rel=1e-3)
+
+    # a later particle sits nearer crest for a positive LAURA phase, as in ASTRA (Phi = -phase)
+    late = 10e-12
+    beam.SetT0(late)
+    translator.to_bdsim(beam=beam, charge_sign=-1, save=True)
+    subprocess.run(
+        ["bdsim", "--file=line.gmad", "--batch", "--outfile=late", "--ngenerate=1"],
+        cwd=tmp_path, check=True, capture_output=True,
+    )
+    hit = pybdsim.Data.SamplerData(pybdsim.Data.Load(str(tmp_path / "late.root")), "AFTER").data
+    gain = math.hypot(hit["p"][0] * 1e9, mc2) - math.hypot(p0c, mc2)
+    assert gain == pytest.approx(gradient * length * math.cos(math.radians(phase - 360 * 3e9 * late)), rel=1e-3)
